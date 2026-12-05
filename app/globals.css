@@ -469,3 +469,33 @@
 .bank-card>.payment-shares { margin:-7px 0 12px; }
 .statement-amount { display:flex; flex-direction:column; align-items:flex-end; min-width:0; }
 .statement-amount .payment-shares>span,.bill-agenda-row .payment-shares>span,.account-statement td .payment-shares>span { justify-content:flex-end; }
+
+.crypto-portfolio{display:grid;gap:12px}
+.crypto-portfolio .page-heading{margin-bottom:4px}
+.crypto-summaries{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.crypto-total{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0}
+.crypto-total>small,.crypto-table h2 small{color:var(--secondary)}
+.crypto-total .money{max-width:100%;overflow-wrap:anywhere}
+.crypto-quote-controls,.crypto-row-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.crypto-quote-controls label{display:flex;align-items:center;gap:6px;color:var(--secondary)}
+.crypto-quote-controls select{width:auto;min-width:58px}
+.crypto-table h2{margin-bottom:12px}
+.crypto-table .table-scroll{min-height:0}
+.crypto-table table{min-width:510px}
+.crypto-table td,.crypto-table th{text-align:left;padding:9px 12px}
+.crypto-table tbody th{font-weight:500}
+.crypto-row-actions{flex-wrap:nowrap;gap:6px}
+.crypto-row-actions .icon{opacity:1}
+.crypto-picker{grid-column:1/-1}
+.crypto-selection{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0}
+.crypto-results{display:grid;gap:4px;max-height:230px;overflow:auto}
+.crypto-results button{text-align:left;padding:8px 10px;border-radius:8px}
+.crypto-results button:hover,.crypto-results button:focus-visible{background:var(--canvas)}
+.crypto-coin{display:inline-flex;align-items:center;gap:8px}
+.crypto-coin small,.crypto-logo.fallback{color:var(--secondary)}
+.crypto-logo{width:24px;height:24px;object-fit:contain;flex:0 0 24px;border-radius:50%}
+.crypto-empty{min-height:132px}
+@media(max-width:600px){
+ .crypto-summaries{grid-template-columns:1fr}
+ .crypto-portfolio .page-heading{flex-wrap:wrap;row-gap:8px}
+}

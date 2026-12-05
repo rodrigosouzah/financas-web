@@ -1,3 +1,4 @@
+import {CRYPTO_CURRENCIES, CRYPTO_PURCHASE_LIMIT, isCryptoMarketId, isCryptoSymbol, parseCryptoQuantity, type CryptoPurchase} from './crypto-portfolio.ts';
 import {validMascot,type MascotPreferences} from './mascot.ts';
 import {WIDGET_CATALOG_VERSION} from './widgets.ts';
 export type Currency = 'EUR'|'BRL'|'USD';
@@ -21,10 +22,10 @@ export interface ImportInfo { id:string; name:string; fingerprint:string; header
 export interface ExpenseView {sort:'original'|'asc'|'desc';typeFilter:string}
 export interface ChartPreferences {typeChart:'bars'|'pie';annualMode:'Todas'|Mode}
 export type OccurrenceStatus = {paidAt?:string;receivedAt?:string;paidAmount?:number;receivedAmount?:number;currency?:Currency};
-export interface Profile {occurrenceStatus?:Record<string,Record<string,OccurrenceStatus>>;mascot?:MascotPreferences;expenseView?:ExpenseView;chartPreferences?:ChartPreferences;sharedSummaryHidden?:boolean;widgetCatalogVersion?:number; id:string; name:string; password?:Password; cards:BankCard[]; accounts:BankAccount[]; people:Person[]; entries:Entry[]; goals:Goal[]; savings:Saving[]; imports:ImportInfo[]; types:string[]; colors:Record<string,string>; widgets:string[]; month:string; widgetSizes?:Record<string,string> }
+export interface Profile {occurrenceStatus?:Record<string,Record<string,OccurrenceStatus>>;mascot?:MascotPreferences;expenseView?:ExpenseView;chartPreferences?:ChartPreferences;sharedSummaryHidden?:boolean;cryptoPurchases?:CryptoPurchase[];widgetCatalogVersion?:number; id:string; name:string; password?:Password; cards:BankCard[]; accounts:BankAccount[]; people:Person[]; entries:Entry[]; goals:Goal[]; savings:Saving[]; imports:ImportInfo[]; types:string[]; colors:Record<string,string>; widgets:string[]; month:string; widgetSizes?:Record<string,string> }
 export interface Workspace { schemaVersion:1; profiles:Profile[]; activeId:string|null }
 export interface Rates { date:string; fetchedAt:string; perEuro:Partial<Record<Currency,number>>; source:'ECB' }
-export const VERSION = '0.3.0-web.82';
+export const VERSION = '0.3.0-web.83';
 export const normalize = (s:string) => s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 export const today = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 export const currentMonth = () => today().slice(0,7);
@@ -281,6 +282,16 @@ export function validateWorkspace(input:unknown):Workspace {
  for(const key of ['cards','accounts','people','entries','goals','savings','imports','types','widgets'] as const)if(!Array.isArray(p[key]))fail('Dados incompletos no perfil.');
  if(p.entries.length>10000||p.cards.length>100||p.accounts.length>100||p.people.length>100||p.goals.length>100||p.savings.length>10000||p.imports.length>1000||p.types.length>100||p.widgets.length>ALLOWED_WIDGETS.length)fail('O backup excede os limites do aplicativo.');
  for(const key of ['cards','accounts','people','entries','goals','savings','imports'] as const)unique(p[key]);
+ if(p.cryptoPurchases!==undefined){
+  if(!Array.isArray(p.cryptoPurchases)||p.cryptoPurchases.length>CRYPTO_PURCHASE_LIMIT)fail('Compras de cryptoativos inválidas.');
+  unique(p.cryptoPurchases);
+  for(const purchase of p.cryptoPurchases){
+   if(!isCryptoMarketId(purchase.marketId)||!isCryptoSymbol(purchase.symbol)||!text(purchase.name,100,true)||
+    !text(purchase.quantity,34,true)||parseCryptoQuantity(purchase.quantity)!==purchase.quantity||
+    !text(purchase.date,10,true)||isoDate(purchase.date)!==purchase.date||
+    !CRYPTO_CURRENCIES.includes(purchase.currency)||!amount(purchase.paid)||purchase.paid<=0)fail('Compra de cryptoativo inválida.');
+  }
+ }
  if(!p.colors||Array.isArray(p.colors)||typeof p.colors!=='object'||Object.keys(p.colors).length>100||Object.entries(p.colors).some(([k,x])=>!text(k,100)||typeof x!=='string'||(x!==''&&!/^[\dA-F]{6}$/i.test(x))))fail('Cores inválidas.');
  for(const e of p.entries){if(!['expense','income'].includes(e.kind)||typeof e.posted!=='boolean'||!e.values||COLS.some(k=>!text(e.values[k]))||e.values.monthlyInstallment!==undefined&&!text(e.values.monthlyInstallment)||e.ignored!==undefined&&typeof e.ignored!=='boolean'||e.timing!==undefined&&!['date','endMinus2'].includes(e.timing)||e.personId!==undefined&&!text(e.personId,100)||e.importId!==undefined&&!text(e.importId,100)||e.raw!==undefined&&(!Array.isArray(e.raw)||e.raw.length>64||e.raw.some(v=>!text(v,10000)))||e.legacy!==undefined&&!validLegacy(e.legacy))fail('Lançamento ou histórico de parcelas inválido.');}
  if(p.occurrenceStatus!==undefined){
