@@ -33,10 +33,45 @@ function amountIn(s:string){
  for(const pattern of patterns){const m=n.match(pattern);if(m)return m[1].includes(',')?m[1]:/^\d+\.\d{1,2}$/.test(m[1])?m[1].replace('.',','):m[1];}
  return '';
 }
-function matches<T extends {id:string;name:string;lastFour?:string}>(items:T[],text:string){
- const n=clean(text),norm=normalize(text);
- const four=n.match(/\b(?:final|termina(?:do)? em|iban)\s*(\d{4})\b/);
- return items.filter(x=>four?x.lastFour===four[1]:(x.lastFour&&new RegExp('\\b'+x.lastFour+'\\b').test(n))||!!normalize(x.name)&&norm.includes(normalize(x.name)));
+function matches<T extends {id:string;name:string}>(items:T[],text:string){
+ const norm=normalize(text);
+ return items.filter(item=>normalize(item.name)&&norm.includes(normalize(item.name)));
+}
+
+function paymentDestinations(p:Profile,text:string,accountsOnly=false){
+ const n=clean(text);
+ const requestedCard=/\b(?:carta(?:o|oes)|faturas?)\b/.test(n);
+ const requestedAccount=/\b(?:conta bancaria|na conta|da conta|pela conta|para a conta|iban)\b|^conta\b/.test(n);
+ const candidates=[
+  ...(!accountsOnly&&!(requestedAccount&&!requestedCard)?p.cards.map(record=>({kind:'card' as const,record})):[]),
+  ...(!(requestedCard&&!requestedAccount)?p.accounts.map(record=>({kind:'account' as const,record})):[])
+ ];
+ const explicit=[...n.matchAll(/\b(?:final|ultimos(?: quatro| 4)?(?: digitos)?|termina(?:do)? em|iban)\s*[:#-]?\s*(\d{4})\b/g)].map(match=>match[1]);
+ const identifyingText=n.replace(/\b\d{4}-\d{2}(?:-\d{2})?\b|\b\d{1,2}\/\d{1,2}\/\d{4}\b/g,' ')
+  .replace(/\b(?:de|ano)\s+(?:19|20|21|22)\d{2}\b/g,' ')
+  .replace(/(?:r\$|us\$|€|\b(?:eur|brl|usd)\b)\s*\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*\s*(?:€|\b(?:euros?|reais|real|dolar|dolares|eur|brl|usd)\b)/g,' ');
+ const suffixes=explicit.length?explicit:[...identifyingText.matchAll(/(?:^|[^\d.,])(\d{4})(?!\d|[.,]\d)/g)].map(match=>match[1]);
+ const unique=[...new Set(suffixes)];
+ const named=matches(candidates.map(candidate=>candidate.record),text);
+ // An unlabelled number counts as an identifier when a bank/type is supplied,
+ // it is the entire reply, or it matches a registered ending.
+ const hasSuffix=unique.length>0&&(explicit.length>0||named.length>0||requestedCard||requestedAccount||
+  /^\d{4}$/.test(n)||candidates.some(({record})=>record.lastFour&&unique.includes(record.lastFour)));
+ const matching=hasSuffix
+  ? candidates.filter(({record})=>record.lastFour&&unique.includes(record.lastFour))
+  : candidates.filter(({record})=>named.includes(record));
+ return {
+  candidates:hasSuffix&&named.length?matching.filter(({record})=>named.includes(record)):matching,
+  hasSuffix,
+  multipleSuffixes:hasSuffix&&unique.length>1,
+  requestedCard,requestedAccount,
+ };
+}
+
+function destinationChoices(candidates:ReturnType<typeof paymentDestinations>['candidates']){
+ return candidates.slice(0,6).map(({kind,record})=>
+  (kind==='card'?'Cartão':'Conta')+' '+record.name+(record.lastFour?' final '+record.lastFour:'')
+ ).join('; ');
 }
 const monthNames=['janeiro','fevereiro','marco','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
 function period(s:string,p:Profile,today:string){
@@ -67,18 +102,24 @@ function query(p:Profile,text:string,today:string):LocalReply|null {
  const monetary=/\b(quanto|total|resum\w*|quais|quantos|quantas|mostr\w*|ver|veja|consult\w*|list\w*|preciso|tenho|falt\w*|devo)\b/.test(n);
  if(!monetary)return null;
  let scope=/brasil|\bbrl\b|em reais/.test(n)?'brazil':/reembols|receber.*pessoa|me deve|me devem/.test(n)?'reimbursements':/parcel/.test(n)?'installments':/objetiv|poupanca|guardado/.test(n)?'goals':/fatura|cartao|cartoes/.test(n)?'card':/conta bancaria|debito em conta|pagar.*conta|conta.*pagar/.test(n)?'account':/entrada|salario|renda|recebi|recebimento/.test(n)?'income':/vencimento|vence|vencem/.test(n)?'due':/gastei|gasto|despesa|pagar|devo/.test(n)?'expenses':'';
- const cards=matches(p.cards,text),accounts=matches(p.accounts,text),people=matches(p.people.filter(x=>x.active),text);
- if((!scope||scope==='expenses')&&cards.length)scope='card';
- else if((!scope||scope==='expenses')&&accounts.length)scope='account';
+ const destination=paymentDestinations(p,text);
+ const {candidates,hasSuffix,multipleSuffixes}=destination;
+ const people=matches(p.people.filter(x=>x.active),text);
+ if((!scope||scope==='expenses'||scope==='due')&&candidates.length===1)scope=candidates[0].kind;
+ if(!scope&&hasSuffix)scope=destination.requestedAccount?'account':'card';
  if(!scope&&p.types.some(t=>n.includes(clean(t))))scope='expenses';
  if(!scope)return null;
  if(/\b(casal|individual|semana|pago|pagas|pagos|atrasad[oa]s?)\b/.test(n))return reply('Esse filtro ainda não está disponível na consulta local. Use os filtros de Despesas ou consulte o total previsto de um mês.',{unanswered:true});
  if(/\b(sem|exceto|excluindo)\b/.test(n)||/\b(despesas|gastos)\b/.test(n)&&/\b(entradas|salario)\b/.test(n)||monthNames.filter(name=>new RegExp('\\b'+name+'\\b').test(n)).length>1)return reply('Consulte um grupo e um mês de cada vez no modo local.',{unanswered:true});
  if(people.length&&scope!=='reimbursements')return reply('O filtro por pessoa ainda não está disponível nesta consulta local. Use Despesas → Compartilhadas.',{unanswered:true});
- if(cards.length>1||accounts.length>1||people.length>1)return reply('Encontrei mais de um cadastro. Informe o nome e os últimos 4 dígitos, ou uma única pessoa.');
+ if(people.length>1)return reply('Encontrei mais de uma pessoa. Informe um único nome.');
  let targetId='';
- if(scope==='card'){if(cards[0])targetId=cards[0].id;else if(/\bfinal\s*\d{4}\b/.test(n))return reply('Não encontrei esse cartão. Confira o nome e o final em Cartões.');}
- if(scope==='account'){if(!accounts[0])return reply('Qual conta? Informe o banco e os últimos 4 dígitos do IBAN.');targetId=accounts[0].id;}
+ if(['card','account','expenses','due'].includes(scope)){
+  if(multipleSuffixes||candidates.length>1)return reply('Encontrei mais de um cadastro. Escolha um: '+destinationChoices(candidates)+'.');
+  if(hasSuffix&&!candidates.length)return reply('Não encontrei esse '+(scope==='account'?'cadastro de conta':'cartão ou conta')+'. Confira o banco e os últimos 4 dígitos.');
+  if(scope==='card'||scope==='account')targetId=candidates.find(item=>item.kind===scope)?.record.id??'';
+  if(scope==='account'&&!targetId)return reply('Qual conta? Informe o banco e os últimos 4 dígitos do IBAN.');
+ }
  if(scope==='reimbursements'&&people[0])targetId=people[0].id;
  if(scope==='installments'){const plans=p.entries.filter(e=>e.kind==='expense'&&e.values.mode==='Parcelada'&&e.values.description.length>2&&normalize(text).includes(normalize(e.values.description)));if(plans.length>1)return reply('Qual parcelamento? Informe a descrição completa de apenas um.');if(plans[0])targetId=plans[0].id;}
  const typeMatches=p.types.filter(type=>new RegExp('\\b'+clean(type).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b').test(n));
@@ -134,12 +175,22 @@ function create(p:Profile,text:string,today:string,draft?:LocalDraft):LocalReply
  const last=n.match(/\b(?:final|iban|terminado em)\s*(\d{4})\b/);if(last)f.lastFour=last[1];
  const day=n.match(/\b(?:vence|vencimento|paga(?:mento)?)\s*(?:no|todo|dia|:)?\s*(?:dia\s*)?(\d{1,2})\b/);if(day)f.day=day[1];
  if(/\bcredito\b/.test(n))f.cardKind='Crédito';if(/\bdebito\b/.test(n)&&entity==='card')f.cardKind='Débito';
- const cards=matches(p.cards,text),accounts=matches(p.accounts,text),people=matches(p.people.filter(x=>x.active),text),goals=matches(p.goals,text);
+ const people=matches(p.people.filter(x=>x.active),text),goals=matches(p.goals,text);
  if(entity==='expense'||entity==='income'){
-  if(cards.length>1||accounts.length>1)return ask('accountId','Há mais de um destino possível. Informe o banco e o final de um único cartão ou conta.');
-  if(entity==='expense'&&cards[0]&&accounts[0])return ask('accountId','Escolha um único meio de pagamento: cartão ou conta.');
-  if(cards[0]&&entity==='expense'){f.cardId=cards[0].id;delete f.accountId;f.currency ||= cards[0].currency;}
-  if(accounts[0]){f.accountId=accounts[0].id;delete f.cardId;f.currency ||= accounts[0].currency;}
+  const {candidates,hasSuffix,multipleSuffixes,requestedCard,requestedAccount}=paymentDestinations(p,text,entity==='income');
+  if(multipleSuffixes||candidates.length>1){
+   const choices=destinationChoices(candidates);
+   return ask('accountId',choices?'Encontrei mais de um destino. Escolha um: '+choices+'.':'Informe um único destino, com o banco e os últimos 4 dígitos.');
+  }
+  if(!candidates.length&&(hasSuffix||waiting==='accountId'&&(requestedCard||requestedAccount))){
+   return ask('accountId','Não encontrei esse destino cadastrado. Confira o banco, se é cartão ou conta, e os últimos 4 dígitos.');
+  }
+  if(candidates.length===1){
+   const {kind,record}=candidates[0];
+   if(kind==='card'){f.cardId=record.id;delete f.accountId;}
+   else {f.accountId=record.id;delete f.cardId;}
+   f.currency ||= record.currency;
+  }
  }
  if(goals.length===1&&entity==='saving'){f.goalId=goals[0].id;f.currency ||= goals[0].currency;}
  if(entity==='expense'){

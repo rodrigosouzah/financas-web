@@ -30,3 +30,28 @@ for(const [entity,object,fields] of [
 ] as const){test('50 supported creation phrasings: '+entity,()=>{for(const verb of verbs)for(const wrap of wrappers){const p=fixture(),r=localAssistant(p,wrap(verb+' '+object+'; '+fields),date);assert.ok(r.commands,verb+' -> '+r.reply);assert.equal(r.commands[0].entity,entity);previewPlan(p,r.commands,1,crypto.randomUUID(),date);}});}
 test('new registration resets an unfinished draft instead of reusing its values',()=>{const p=fixture(),first=localAssistant(p,'Gasto recorrente Atividade Exemplo 17 euros hoje',date);assert.ok(first.draft);const next=localAssistant(p,'Registrar nova despesa',date,first.draft);assert.equal(next.draft?.waiting,'description');assert.equal(next.draft?.fields.amount,undefined);});
 test('unsupported filters are explicit rather than returning misleading unfiltered totals',()=>{for(const q of ['Quanto gastei com Pessoa Exemplo neste mês?','Quanto gastei sem parcelas?','Qual o total de despesas e entradas?','Quanto gastei em dezembro de 2026 e janeiro de 2027?','Quanto gastei este ano?']){const r=localAssistant(fixture(),q,date);assert.equal(r.commands,undefined);assert.ok(/filtro|grupo|mês e ano/.test(r.reply),q+' -> '+r.reply);}});
+
+test('bank and bare ending select a single payment destination across cards and accounts',()=>{
+ const p=fixture();
+ p.cards=[{...p.cards[0],name:'Banco Exemplo'},{...p.cards[0],id:'c2',name:'Banco Exemplo',lastFour:'0002'}];
+ p.accounts=[{...p.accounts[0],name:'Banco Exemplo'}];
+ const start=localAssistant(p,'Gasto recorrente Atividade Exemplo 17 euros dia 03/12/2026 a primeira.',date);
+ for(const text of ['BANCO EXEMPLO 0003','BANCO EXEMPLO 0003.','Conta Banco Exemplo final 0003','0003']){
+  const chosen=localAssistant(p,text,date,start.draft);
+  assert.equal(chosen.draft?.fields.accountId,'a',chosen.reply);
+  assert.equal(chosen.draft?.fields.cardId,undefined);
+  assert.equal(chosen.draft?.waiting,'type');
+  const complete=localAssistant(p,'Saúde',date,chosen.draft);
+  const fields=complete.commands?.[0].fields ?? [];
+  assert.equal(fields.find(field=>field.field==='accountId')?.value,'a');
+  assert.equal(fields.find(field=>field.field==='amount')?.value,'17');
+  assert.equal(fields.find(field=>field.field==='date')?.value,'2026-12-03');
+ }
+ assert.match(localAssistant(p,'BANCO EXEMPLO 0009',date,start.draft).reply,/Não encontrei/);
+ assert.match(localAssistant(p,'Quanto vence no Banco Exemplo 0003 neste mês?',date).reply,/Débitos/);
+ p.accounts.push({...p.accounts[0],id:'a2',lastFour:'0001'});
+ const collision=localAssistant(p,'Banco Exemplo 0001',date,start.draft);
+ assert.match(collision.reply,/Cartão Banco Exemplo final 0001; Conta Banco Exemplo final 0001/);
+ assert.equal(localAssistant(p,'Conta Banco Exemplo 0001',date,collision.draft).draft?.fields.accountId,'a2');
+ assert.equal(localAssistant(p,'Cartão Banco Exemplo 0001',date,collision.draft).draft?.fields.cardId,'c');
+});
