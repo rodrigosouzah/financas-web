@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {emptyValues,newProfile,type Workspace} from '../lib/finance.ts';
 import {initializeShared,readShared,saveSharedWorkspace,writeShared} from '../lib/shared-store.ts';
-import {sharedLineVersion} from '../lib/shared-expenses.ts';
+import {expenseColorTint,receivedExpenseRows,sharedLineVersion} from '../lib/shared-expenses.ts';
 
 test('approved connection receives expenses, edits and row deletion without an additional approval',async()=>{
  const sql=new DatabaseSync(':memory:');
@@ -28,11 +28,11 @@ test('approved connection receives expenses, edits and row deletion without an a
   const b={userId:'guest',email:'guest@example.invalid',displayName:'Guest'};
   const p=newProfile('Example');
   p.month='2026-12';
-  p.entries=[{id:'one',kind:'expense',posted:true,values:{...emptyValues(),description:'Example expense',mode:'Parcelada',date:'2026-12-01',finalDate:'2027-01-01',amount:'24,00'}}];
+  p.entries=[{id:'one',kind:'expense',posted:true,values:{...emptyValues(),description:'Example expense',type:'Example type',mode:'Parcelada',date:'2026-12-01',finalDate:'2027-01-01',amount:'24,00'}}];
   const other={...p.entries[0],id:'two'};
   const state:Workspace={schemaVersion:1,profiles:[{...p,entries:[...p.entries,other]}],activeId:p.id};
   await saveSharedWorkspace(db,a.userId,0,state,'2026-12-01');
-  await writeShared(db,a,{action:'invite',email:b.email,alias:'',color:''});
+  await writeShared(db,a,{action:'invite',email:b.email,alias:'',color:'#1847A8'});
   const connection=(await readShared(db,b)).connections[0].id;
   const share={action:'share',connectionId:connection,profileId:p.id,entryId:'one',first:'2026-12',last:'2027-01',mode:'half',portion:'',leadDays:0};
   await assert.rejects(()=>writeShared(db,a,share));
@@ -41,6 +41,22 @@ test('approved connection receives expenses, edits and row deletion without an a
   const initial=await readShared(db,b);
   assert.equal(initial.bills[0].state,'accepted');
   assert.equal(initial.notices?.[0].kind,'shared');
+  const received=receivedExpenseRows(initial.bills,'Todas','',[]);
+  assert.deepEqual(received.map(row=>[row.entry.values.date,row.entry.values.amount]),[
+   ['2026-12-01','6,00'],['2027-01-01','6,00'],
+  ]);
+  assert.equal(received[0].entry.values.description,'Example expense');
+  assert.equal(received[0].entry.values.type,'Example type');
+  assert.equal(received[0].bill.person,'Owner');
+  assert.equal(expenseColorTint(received[0].bill.color),'color-mix(in srgb, #1847A8 15%, white)');
+  assert.equal(receivedExpenseRows(initial.bills,'Compartilhadas','Owner',[]).length,2);
+  assert.equal(receivedExpenseRows(initial.bills,'Parceladas','example type',[]).length,2);
+  assert.equal(receivedExpenseRows(initial.bills,'Fixas','',[]).length,0);
+  assert.equal(receivedExpenseRows(initial.bills,'Todas','unrelated',[]).length,0);
+  assert.equal(receivedExpenseRows((await readShared(db,a)).bills,'Todas','',[]).length,0);
+  await writeShared(db,b,{action:'editConnection',id:connection,alias:'',color:'#289BA3'});
+  assert.equal((await readShared(db,b)).bills[0].color,'#289BA3');
+  assert.equal((await readShared(db,a)).bills[0].color,'#1847A8');
 
   // Window and preference saves do not create an expense notification.
   await saveSharedWorkspace(db,a.userId,1,{...state,profiles:[{...state.profiles[0],month:'2027-01'}]},'2026-12-01');
@@ -50,6 +66,7 @@ test('approved connection receives expenses, edits and row deletion without an a
   await saveSharedWorkspace(db,a.userId,2,edited,'2026-12-01');
   const current=await readShared(db,b);
   assert.equal(current.bills[0].lines[0].share,900);
+  assert.equal(receivedExpenseRows(current.bills,'Todas','',[])[0].entry.values.amount,'9,00');
   assert.equal(current.notices?.[0].kind,'edited');
   assert.equal((await readShared(db,a)).notices?.length,0);
 
@@ -70,5 +87,8 @@ test('approved connection receives expenses, edits and row deletion without an a
   assert.equal(result.bills[0].state,'cancelled');
   assert.equal(result.bills[0].lines.length,1);
   assert.ok(result.bills[0].lines[0].paidAt);
+  const history=receivedExpenseRows(result.bills,'Todas','',[]);
+  assert.deepEqual(history.map(row=>row.entry.values.amount),['8,00']);
+  assert.ok(history[0].line.paidAt);
  }finally{sql.close();}
 });

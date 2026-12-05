@@ -87,7 +87,7 @@ type ConnectionRow={id:string;inviter:string;inviter_email:string;inviter_name:s
 type BillRow={
  id:string;connection:string;owner:string;debtor:string;profile:string;entry:string;title:string;currency:SharedBill['currency'];state:SharedBill['state'];created_at:string;
  inviter:string;inviter_name:string;invitee_name:string;month:string;bill_day:number;transfer_date:string;total:number;share:number;paid_at:string|null;
- terms:string|null;snapshot:string|null;edited_share:number|null;edited_date:string|null;
+ terms:string|null;snapshot:string|null;edited_share:number|null;edited_date:string|null;other_color:string|null;
 };
 
 type WorkspaceRow={user_id:string;revision:number;payload:string};
@@ -104,12 +104,13 @@ export async function readShared(db:D1Database,user:SharedIdentity,versions?:Map
  const [rows,sources]=await db.batch([
   db.prepare(`SELECT b.*, c.inviter, c.inviter_name, c.invitee_name,
   i.month,i.bill_day,i.transfer_date,i.total,i.share,i.paid_at,t.terms,r.snapshot,
-  e.share AS edited_share,e.transfer_date AS edited_date
+  e.share AS edited_share,e.transfer_date AS edited_date,ownerAppearance.color AS other_color
   FROM finance_shared_bills b JOIN finance_share_connections c ON c.id=b.connection
   JOIN finance_shared_installments i ON i.bill=b.id
   LEFT JOIN finance_shared_terms t ON t.bill=b.id
   LEFT JOIN finance_shared_receipts r ON r.bill=b.id AND r.month=i.month
   LEFT JOIN finance_shared_edits e ON e.bill=b.id AND e.month=i.month
+  LEFT JOIN finance_share_appearance ownerAppearance ON ownerAppearance.connection=b.connection AND ownerAppearance.user_id=b.owner
   WHERE (b.owner=? OR b.debtor=?)
    AND NOT EXISTS(SELECT 1 FROM finance_deleted_connections d WHERE d.connection=b.connection)
   ORDER BY b.created_at DESC,i.month`).bind(user.userId,user.userId),
@@ -142,7 +143,9 @@ export async function readShared(db:D1Database,user:SharedIdentity,versions?:Map
    const other=owes?row.owner:row.debtor;
    const look=appearance.get(row.connection);
    const entry=live?profile?.entries.find(entry=>entry.id===row.entry):undefined;
-   bill={id:row.id,connectionId:row.connection,title:entry?.values.description.slice(0,200)||row.title,person:look?.alias||(other===row.inviter?row.inviter_name:row.invitee_name),color:look?.color,currency:row.currency,owes,
+   const mode=entry?.values.mode;
+   bill={id:row.id,connectionId:row.connection,title:entry?.values.description.slice(0,200)||row.title,
+    expenseType:entry?.values.type,expenseMode:mode==='Avulsa'||mode==='Fixa'||mode==='Parcelada'?mode:undefined,person:look?.alias||(other===row.inviter?row.inviter_name:row.invitee_name),color:look?.color||(owes?row.other_color??undefined:undefined),currency:row.currency,owes,
     state:row.state,ownEntryId:owes?null:row.entry,ownProfileId:owes?null:row.profile,createdAt:row.created_at,lines:[]};
    bills.set(row.id,bill);
   }

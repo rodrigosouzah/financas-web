@@ -1,4 +1,4 @@
-import {charges, dateParts, inputMoney, monthIndex, monthString, parseMoney, parseShare, registeredExpenseIds, type Currency, type Profile} from './finance.ts';
+import {charges, dateParts, emptyValues, inputMoney, monthIndex, monthString, normalize, parseMoney, parseShare, registeredExpenseIds, type Currency, type Entry, type Mode, type Profile} from './finance.ts';
 
 export const SHARE_MODES = ['half','full','amount','percent'] as const;
 export type SplitMode = typeof SHARE_MODES[number];
@@ -29,6 +29,8 @@ export interface SharedBill {
  id:string;
  connectionId?:string;
  title:string;
+ expenseType?:string;
+ expenseMode?:Mode;
  person:string;
  color?:string;
  currency:Currency;
@@ -52,6 +54,41 @@ export function protectedExpenseIds(p:Profile,bills:SharedBill[]){
   if(!bill.owes&&bill.ownProfileId===p.id&&bill.ownEntryId&&(bill.state==='accepted'||bill.state==='pending'))ids.add(bill.ownEntryId);
  }
  return ids;
+}
+
+export interface ReceivedExpenseRow {
+ entry:Entry;
+ bill:SharedBill;
+ line:SharedLine;
+}
+
+/** One display row per shared payment. These rows never enter the recipient's ledger. */
+export function receivedExpenseRows(bills:SharedBill[],tab:string,query:string,existing:Entry[]):ReceivedExpenseRow[]{
+ const mode=({Avulsas:'Avulsa',Fixas:'Fixa',Parceladas:'Parcelada'} as const)[tab as 'Avulsas'|'Fixas'|'Parceladas'];
+ if(!mode&&tab!=='Todas'&&tab!=='Compartilhadas')return [];
+ const used=new Set(existing.map(entry=>entry.id));
+ const search=normalize(query);
+ const result:ReceivedExpenseRow[]=[];
+ for(const bill of bills){
+  if(!bill.owes||bill.state!=='accepted'&&bill.state!=='cancelled')continue;
+  const expenseMode=bill.expenseMode??(bill.lines.length>1?'Parcelada':'Avulsa');
+  if(mode&&mode!==expenseMode)continue;
+  if(search&&!normalize([bill.title,bill.person,bill.expenseType??''].join(' ')).includes(search))continue;
+  for(const line of bill.lines){
+   if(bill.state==='cancelled'&&!line.paidAt)continue;
+   let id='received:'+bill.id+':'+(line.sourceMonth??line.month);
+   while(used.has(id))id='received:'+id;
+   used.add(id);
+   result.push({
+    bill,line,
+    entry:{id,kind:'expense',posted:true,values:{
+     ...emptyValues(),description:bill.title,type:bill.expenseType??'',mode:expenseMode,
+     amount:inputMoney(line.share),currency:line.currency??bill.currency,category:'Compartilhada',date:line.transferDate,
+    }},
+   });
+  }
+ }
+ return result;
 }
 
 export interface SharedTerms {mode:SplitMode;portion:number;leadDays:number;startMonth:number|null}

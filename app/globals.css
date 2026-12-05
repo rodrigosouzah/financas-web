@@ -412,3 +412,14 @@
 
 .entry-table .row-delete { display: inline-flex; opacity: .65; }
 .entry-table .row-delete:hover, .entry-table .row-delete:focus-visible { opacity: 1; }
+
+.entry-table .received-expense-description {
+ border-inline-start: 4px solid var(--blue);
+ text-align: left;
+ padding-block: 6px;
+}
+.received-expense-description strong, .received-expense-description small {
+ display: block;
+ overflow-wrap: anywhere;
+}
+.received-expense-description small { margin-top: 2px; color: var(--secondary); }
