@@ -7,7 +7,7 @@ export const MONTHS = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Ju
 export const COLS = ['description','type','mode','amount','currency','category','share','date','finalDate','cardId','accountId'] as const;
 export type Column = typeof COLS[number];
 export const HEADERS = ['Descrição','Tipo','Modalidade','Valor','Moeda','Categoria','% Receber','Data','Data P.F.','Cartão','Conta'];
-export type Values = Record<Column,string>;
+export type Values = Record<Column,string> & {monthlyInstallment?:string};
 export interface LegacyPlan { start:number; final?:number|null; count:number; paid:number; remaining:number; monthly:number; debt:number; reference:number; schedule?:{month:number;number:number;amount:number}[]; creditCardId?:string }
 export interface Entry { id:string; kind:'expense'|'income'; values:Values; posted:boolean; ignored?:boolean; timing?:'date'|'endMinus2'; personId?:string; importId?:string; raw?:string[]; legacy?:LegacyPlan }
 export interface BankCard { id:string; name:string; lastFour:string; kind:'Crédito'|'Débito'; currency:Currency; limit:number; day:number }
@@ -22,7 +22,7 @@ export interface ChartPreferences {typeChart:'bars'|'pie';annualMode:'Todas'|Mod
 export interface Profile {mascot?:MascotPreferences;expenseView?:ExpenseView;chartPreferences?:ChartPreferences;widgetCatalogVersion?:number; id:string; name:string; password?:Password; cards:BankCard[]; accounts:BankAccount[]; people:Person[]; entries:Entry[]; goals:Goal[]; savings:Saving[]; imports:ImportInfo[]; types:string[]; colors:Record<string,string>; widgets:string[]; month:string; widgetSizes?:Record<string,string> }
 export interface Workspace { schemaVersion:1; profiles:Profile[]; activeId:string|null }
 export interface Rates { date:string; fetchedAt:string; perEuro:Partial<Record<Currency,number>>; source:'ECB' }
-export const VERSION = '0.3.0-web.43';
+export const VERSION = '0.3.0-web.45';
 export const normalize = (s:string) => s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 export const today = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 export const currentMonth = () => today().slice(0,7);
@@ -53,6 +53,17 @@ export function inputMoney(cents:number){return (cents/100).toFixed(2).replace('
 export function money(cents:number,currency:Currency='EUR',role:'neutral'|'expense'|'income'='neutral'){const sign=cents===0?'':role==='expense'?'−':role==='income'?'+':cents<0?'−':'';return sign+(CURRENCIES.includes(currency)?new Intl.NumberFormat('pt-PT',{style:'currency',currency}).format(Math.abs(cents)/100):new Intl.NumberFormat('pt-PT',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Math.abs(cents)/100)+' '+currency);}
 export function parseShare(value:string):number|null { const n=parseMoney(value.replace(/%/g,''));return n!==null&&n>=0&&n<=10000?n:null; }
 export function beneficiary(p:Profile,e:Entry){if(e.personId&&normalize(e.values.category)!=='individual')return p.people.find(x=>x.id===e.personId)?.name??e.values.category;return normalize(e.values.category)==='casal'?p.people.find(x=>x.active)?.name??'':normalize(e.values.category)==='individual'?'':e.values.category;}
+export function installmentCount(v:Values){
+ const first=monthIndex(v.date),last=monthIndex(v.finalDate);
+ return first!==null&&last!==null&&last>first&&last-first<360?last-first+1:0;
+}
+function installmentAmountError(v:Values){
+ if(v.mode!=='Parcelada'||!v.monthlyInstallment?.trim())return '';
+ const monthly=parseMoney(v.monthlyInstallment),total=parseMoney(v.amount),count=installmentCount(v);
+ if(monthly===null||monthly<=0)return 'Informe um valor mensal de parcela maior que zero.';
+ if(count&&total!==null&&total>0&&monthly*(count-1)>=total)return 'O valor mensal precisa deixar um valor positivo para a última parcela.';
+ return '';
+}
 export function validateEntry(p:Profile,e:Entry):string[]{
  if(e.ignored)return[];const v=e.values,errors:string[]=[];const amount=parseMoney(v.amount);const first=monthIndex(v.date),end=monthIndex(v.finalDate);
  if(!v.description.trim())errors.push('Informe a descrição.');if(amount===null||amount<=0)errors.push('Informe um valor válido maior que zero.');
@@ -60,7 +71,9 @@ export function validateEntry(p:Profile,e:Entry):string[]{
  if(!['Avulsa','Fixa','Parcelada'].includes(v.mode))errors.push('Escolha Avulsa, Fixa ou Parcelada.');
  if(!dateParts(v.date))errors.push('Informe Data em dd/mm/aaaa.');
  if(v.finalDate&&!dateParts(v.finalDate))errors.push('Data P.F. inválida.');
- if(v.mode==='Parcelada'&&(!e.legacy)&&(first===null||end===null||end-first<1||end-first>359))errors.push('Informe Data P.F. para definir de 2 a 360 parcelas.');
+ if(v.mode==='Parcelada'&&!e.legacy&&!installmentCount(v))errors.push('Informe Data P.F. para definir de 2 a 360 parcelas.');
+ const installmentError=e.legacy?'':installmentAmountError(v);
+ if(installmentError)errors.push(installmentError);
  if(first!==null&&end!==null&&end<first)errors.push('Data P.F. deve ser posterior à primeira data.');
  if(parseShare(v.share)===null)errors.push('Use % Receber entre 0 e 100%.');
  if(!['individual','casal',...p.people.map(x=>normalize(x.name))].includes(normalize(v.category)))errors.push('Escolha uma categoria cadastrada.');
@@ -70,7 +83,7 @@ export function validateEntry(p:Profile,e:Entry):string[]{
  if(e.kind==='expense'&&!v.cardId&&!v.accountId)errors.push('Selecione o cartão ou a conta de pagamento.');
  return errors;
 }
-export function financiallyValid(e:Entry){const v=e.values,amount=parseMoney(v.amount),start=monthIndex(v.date),end=monthIndex(v.finalDate);return amount!==null&&amount>0&&CURRENCIES.includes(v.currency as Currency)&&dateParts(v.date)!==null&&['Avulsa','Fixa','Parcelada'].includes(v.mode)&&(!v.finalDate||dateParts(v.finalDate)!==null)&&(v.mode!=='Parcelada'||!!e.legacy||start!==null&&end!==null&&end-start>=1&&end-start<=359);}
+export function financiallyValid(e:Entry){const v=e.values,amount=parseMoney(v.amount);return amount!==null&&amount>0&&CURRENCIES.includes(v.currency as Currency)&&dateParts(v.date)!==null&&['Avulsa','Fixa','Parcelada'].includes(v.mode)&&(!v.finalDate||dateParts(v.finalDate)!==null)&&(v.mode!=='Parcelada'||!!e.legacy||installmentCount(v)>0&&!installmentAmountError(v));}
 /** Import drafts are durable but require explicit review before affecting totals. */
 export function pendingSummary(p:Profile){const pending=p.entries.filter(e=>!e.posted&&!e.ignored);const ready=pending.filter(e=>validateEntry(p,e).length===0);return{total:pending.length,ready:ready.length,invalid:pending.length-ready.length};}
 export function postPending(p:Profile):Profile{return{...p,entries:p.entries.map(e=>!e.posted&&!e.ignored&&validateEntry(p,e).length===0?{...e,posted:true}:e)};}
@@ -93,8 +106,10 @@ export function entrySchedule(e:Entry,index:number){
   const debt=legacy.debt;
   return{amount,remaining,debt,count:legacy.count,paymentCommitment:scheduled??remaining*legacy.monthly};
  }
- const count=end!==null?end-first+1:0;if(count<2||count>360)return{amount:0,remaining:0,debt:0,count:0};
- let regular=Math.round(total/count);if(regular*(count-1)>total)regular=Math.floor(total/count);
+ const count=installmentCount(e.values);
+ if(!count||installmentAmountError(e.values))return{amount:0,remaining:0,debt:0,count:0};
+ const rounded=Math.round(total/count);
+ const regular=parseMoney(e.values.monthlyInstallment??'')??(rounded*(count-1)>total?Math.floor(total/count):rounded);
  const nth=index-first;const amount=nth>=0&&nth<count?(nth===count-1?total-regular*(count-1):regular):0;
  const remaining=Math.max(0,Math.min(count,first+count-index));const elapsed=Math.max(0,Math.min(count,nth));const debt=total;
  return{amount,remaining,debt,count};
@@ -109,6 +124,8 @@ export function accountForecast(p:Profile,account:BankAccount,month=p.month){if(
 export function goalProgress(p:Profile,g:Goal,month=p.month){const saved=p.savings.filter(x=>x.goalId===g.id&&x.currency===g.currency).reduce((s,x)=>s+x.amount,0),left=Math.max(0,g.target-saved);const due=monthIndex(g.deadline),start=monthIndex(month)!;const months=due===null?1:Math.max(1,due-start+1);return{saved,left,monthly:Math.ceil(left/months),progress:g.target>0?Math.min(1,saved/g.target):0,overdue:due!==null&&due<start&&left>0};}
 export function editValue(p:Profile,e:Entry,column:Column,value:string):Entry {
  const values={...e.values,[column]:column==='date'||column==='finalDate'?typeDate(value):value};
+ if(column==='mode'&&value!=='Parcelada')delete values.monthlyInstallment;
+ if(e.posted&&['amount','date','finalDate'].includes(column)){const error=installmentAmountError(values);if(error)throw new Error(error);}
  if(column==='category'&&normalize(value)!==normalize(e.values.category))values.share=normalize(value)==='individual'?'0':normalize(value)==='casal'?'50':'100';
  let legacy=e.legacy;if(legacy&&value!==e.values[column]&&['date','finalDate','mode'].includes(column)){if(column==='date'){const from=monthIndex(e.values.date),to=monthIndex(value);if(from!==null&&to!==null){const shift=to-from;legacy={...legacy,start:legacy.start+shift,final:legacy.final==null?legacy.final:legacy.final+shift,schedule:legacy.schedule?.map(q=>({...q,month:q.month+shift}))};}}else if(column==='finalDate'){const end=monthIndex(value);if(end!==null)legacy={...legacy,final:end};}else legacy=undefined;}
  if(e.legacy&&['amount','currency'].includes(column)&&value!==e.values[column])throw new Error('Este financiamento tem histórico confirmado. Preserve o valor original e a moeda.');
@@ -134,7 +151,7 @@ export function validateWorkspace(input:unknown):Workspace {
  if(p.entries.length>10000||p.cards.length>100||p.accounts.length>100||p.people.length>100||p.goals.length>100||p.savings.length>10000||p.imports.length>1000||p.types.length>100||p.widgets.length>ALLOWED_WIDGETS.length)fail('O backup excede os limites do aplicativo.');
  for(const key of ['cards','accounts','people','entries','goals','savings','imports'] as const)unique(p[key]);
  if(!p.colors||Array.isArray(p.colors)||typeof p.colors!=='object'||Object.keys(p.colors).length>100||Object.entries(p.colors).some(([k,x])=>!text(k,100)||typeof x!=='string'||(x!==''&&!/^[\dA-F]{6}$/i.test(x))))fail('Cores inválidas.');
- for(const e of p.entries){if(!['expense','income'].includes(e.kind)||typeof e.posted!=='boolean'||!e.values||COLS.some(k=>!text(e.values[k]))||e.ignored!==undefined&&typeof e.ignored!=='boolean'||e.timing!==undefined&&!['date','endMinus2'].includes(e.timing)||e.personId!==undefined&&!text(e.personId,100)||e.importId!==undefined&&!text(e.importId,100)||e.raw!==undefined&&(!Array.isArray(e.raw)||e.raw.length>64||e.raw.some(v=>!text(v,10000)))||e.legacy!==undefined&&!validLegacy(e.legacy))fail('Lançamento ou histórico de parcelas inválido.');}
+ for(const e of p.entries){if(!['expense','income'].includes(e.kind)||typeof e.posted!=='boolean'||!e.values||COLS.some(k=>!text(e.values[k]))||e.values.monthlyInstallment!==undefined&&!text(e.values.monthlyInstallment)||e.ignored!==undefined&&typeof e.ignored!=='boolean'||e.timing!==undefined&&!['date','endMinus2'].includes(e.timing)||e.personId!==undefined&&!text(e.personId,100)||e.importId!==undefined&&!text(e.importId,100)||e.raw!==undefined&&(!Array.isArray(e.raw)||e.raw.length>64||e.raw.some(v=>!text(v,10000)))||e.legacy!==undefined&&!validLegacy(e.legacy))fail('Lançamento ou histórico de parcelas inválido.');}
  for(const c of p.cards)if(!text(c.name,80,true)||!['Crédito','Débito'].includes(c.kind)||!CURRENCIES.includes(c.currency)||!amount(c.limit)||!Number.isInteger(c.day)||c.day<1||c.day>31||!/^\d{4}$/.test(c.lastFour))fail('Cartão inválido.');
  for(const a of p.accounts)if(a.balanceKnown!==undefined&&typeof a.balanceKnown!=='boolean'||!text(a.name,80,true)||!CURRENCIES.includes(a.currency)||!amount(a.balance,true)||!text(a.balanceDate)||!dateParts(a.balanceDate)||a.lastFour!==undefined&&a.lastFour!==''&&!/^\d{4}$/.test(a.lastFour))fail('Conta inválida.');
  for(const person of p.people)if(!text(person.name,80,true)||typeof person.active!=='boolean'||person.reimbursementAccounts&&(typeof person.reimbursementAccounts!=='object'||Array.isArray(person.reimbursementAccounts)||Object.entries(person.reimbursementAccounts).some(([c,id])=>!CURRENCIES.includes(c as Currency)||!text(id,100))))fail('Pessoa ou destino de reembolso inválido.');
