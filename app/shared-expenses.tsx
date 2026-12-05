@@ -3,7 +3,7 @@ import {useEffect,useRef,useState,type FormEvent,type Ref} from 'react';
 import {ArrowDownLeft,ArrowUpRight,Check,Link2,Pencil,Plus} from 'lucide-react';
 import {DateInput} from './date-input';
 import {displayDate,isoDate,inputMoney,money,sumCurrency,monthIndex,monthString,CURRENCIES,type Entry,type Profile} from '../lib/finance';
-import {buildSharedSchedule,openSharedTransfers,expenseColorTint,sharedTransfers,sharedPaymentVersion,type ConnectionPayer,type SharedBill,type SharedData,type SplitMode} from '../lib/shared-expenses';
+import {buildSharedSchedule,openSharedTransfers,expenseColorTint,sharedPaymentVersion,type ConnectionPayer,type SharedBill,type SharedData,type SplitMode} from '../lib/shared-expenses';
 
 type Action=(input:Record<string,unknown>)=>Promise<void>;
 function Totals({totals}:{totals:ReturnType<typeof sumCurrency>}){
@@ -207,17 +207,4 @@ function SharedBillRow({bill,busy,month,canEdit,run}:{bill:SharedBill;busy:boole
   {bill.state!=='pending'&&lines.length!==bill.lines.length&&<button className="text-button" onClick={()=>setAll(true)}>Ver todos os meses</button>}
   {all&&<button className="text-button" onClick={()=>setAll(false)}>Ver apenas o mês selecionado</button>}
  </article>;
-}
-
-export function SharedTransferCalendar({bills,profile,onOpen}:{bills:SharedBill[];profile:Profile;onOpen:()=>void}){
- const lines=sharedTransfers(bills,profile.month,profile.id);
- if(!lines.length)return null;
- return <section className="calendar-shared-transfers" aria-label="Transferências compartilhadas do mês">
-  <div className="shared-title"><strong>Transferências compartilhadas</strong><button className="text-button" onClick={onOpen}>Ver detalhes</button></div>
-  <ul>{lines.map(line=><li key={line.billId+':'+(line.sourceMonth??line.month)} style={{backgroundColor:expenseColorTint(line.color)}}>
-   <small>{displayDate(line.transferDate).slice(0,5)}</small>
-   <span>{line.title} · {line.owes?'Para '+line.person:'De '+line.person}</span>
-   <strong className={line.paidAt?'positive':line.owes?'negative':''}>{line.paidAt?'Pago · ':''}{money(line.share,line.currency)}</strong>
-  </li>)}</ul>
- </section>;
 }

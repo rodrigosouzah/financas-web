@@ -258,7 +258,7 @@ export function reimbursementsToReceive(profile:Profile,bills:SharedBill[],charg
  }
  const items=[...pendingByPerson.values()].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')||a.currency.localeCompare(b.currency));
  const statement=rows.sort((a,b)=>Number(a.confirmed)-Number(b.confirmed)||a.date.localeCompare(b.date)||a.person.localeCompare(b.person,'pt-BR'));
- return {items,statement,pending:sumCurrency(items),received:sumCurrency(rows.filter(row=>row.confirmed))};
+ return {items,statement,pending:sumCurrency(items),received:sumCurrency(rows.filter(row=>row.confirmed)),total:sumCurrency(rows)};
 }
 
 export function overdueSharedPayments(bills:SharedBill[],date:string,profileId:string){

@@ -225,9 +225,17 @@
 .shared-occurrence{background:var(--canvas);padding:8px;margin-top:8px;border-radius:6px}
 .shared-paid{display:inline-flex;align-items:center;gap:4px}
 .shared-summary{margin:0 0 12px}
-.calendar-shared-transfers{margin-top:8px;flex-shrink:0;padding-top:6px;border-top:1px solid var(--line);font-size:.82rem}
-.calendar-shared-transfers ul{max-height:70px;overflow:auto;list-style:none;padding:0;margin:4px 0 0}
-.calendar-shared-transfers li{display:grid;grid-template-columns:37px minmax(0,1fr) auto;gap:6px;padding:3px 0}
+.calendar-upcoming.bill-agenda {
+ flex:0 1 124px;
+ height:auto;
+ min-height:84px;
+ margin-top:8px;
+ padding-top:8px;
+ border-top:1px solid var(--line);
+}
+.calendar-upcoming h3 { margin:0; font-size:.82rem; font-weight:600; }
+.calendar-upcoming ul { min-height:0; overscroll-behavior:contain; }
+.calendar-upcoming .bill-agenda-row { padding-block:5px; }
 .shared-appearance-editor{width:100%;margin:0}
 .shared-color-input{display:flex;align-items:flex-end;gap:6px}
 .shared-color-input input{width:42px;height:34px;padding:2px;cursor:pointer}

@@ -65,6 +65,7 @@ test('approved connection receives expenses, edits and row deletion without an a
   const expected=reimbursementsToReceive(local,sender.bills,charges(local));
   assert.deepEqual(expected.items.map(item=>[item.name,item.currency,item.amount]),[['Example payer','BRL',600],['Guest','EUR',900]]);
   assert.deepEqual(expected.pending,{EUR:900,BRL:600,USD:0});
+  assert.deepEqual(expected.total,{EUR:900,BRL:600,USD:0});
   assert.deepEqual(expected.statement.map(line=>[line.person,line.date,line.amount,line.confirmed]),[
    ['Example payer','2026-12-01',600,false],['Guest','2026-12-01',600,false],['Guest','2026-12-01',300,false],
   ]);
@@ -104,6 +105,7 @@ test('approved connection receives expenses, edits and row deletion without an a
   const afterReceipt=reimbursementsToReceive(p,(await readShared(db,a)).bills,charges(p));
   assert.equal(afterReceipt.pending.EUR,0);
   assert.equal(afterReceipt.received.EUR,800);
+  assert.equal(afterReceipt.total.EUR,800);
   assert.deepEqual(afterReceipt.statement.map(line=>[line.amount,line.confirmed]),[[800,true]]);
   const remove={action:'deleteExpense',profileId:p.id,entryId:'one'};
   await assert.rejects(()=>writeShared(db,b,remove));

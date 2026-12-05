@@ -38,6 +38,7 @@ test('overdue bills only show unchecked occurrences before today in the current 
  assert.ok(dashboardWidgets({widgets:['calendar'],widgetCatalogVersion:4}).includes('overdue'));
  assert.deepEqual(dashboardWidgets({widgets:['calendar','refunds'],widgetCatalogVersion:5}),['calendar','refunds','sharedPayments']);
  assert.deepEqual(dashboardWidgets({widgets:['calendar'],widgetCatalogVersion:6}),['calendar']);
+ assert.deepEqual(dashboardWidgets({widgets:['payments','upcoming','calendar'],widgetCatalogVersion:6}),['payments','calendar']);
 });
 
 test('assistant retries a short provider limit and reports quota without retrying',async(t)=>{
