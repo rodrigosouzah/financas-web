@@ -12,7 +12,7 @@ import {AccessApprovals,ApprovalWaiting} from './access-approvals';
 import {EntrySelect} from './entry-select';
 import {MascotCompanion,MascotSettings} from './mascot';
 import type {MascotReaction} from '../lib/mascot-context';
-import {DEFAULT_MASCOT,mascotSituation} from '../lib/mascot';
+import {effectiveMascotPreferences,mascotSituation} from '../lib/mascot';
 import {AssistantChat} from './expense-chat';
 import {IncomeForm,IncomePage} from './income-page';
 import {createType,deleteType,typeChoices,expenseRows} from '../lib/expense-types';
@@ -87,7 +87,7 @@ export default function FinanceApp(){
  const pending=active?pendingSummary(active):{total:0,ready:0,invalid:0};const readyCount=pending.ready;
  const homeWidgets=active?effectiveWidgets(active):[];
  const unread=notices.filter(n=>!n.read&&!n.archived&&!n.resolved).length;
- const openAssistant=()=>{if(active&&(active.mascot??DEFAULT_MASCOT).enabled)setCompanionChat(true);else setDialog({kind:'assistant'});};
+ const openAssistant=()=>{if(active&&effectiveMascotPreferences(active.mascot).enabled)setCompanionChat(true);else setDialog({kind:'assistant'});};
  const assistantContent=(compact=false)=>active&&app.identity?<AssistantChat compact={compact} onReaction={(action,phrase)=>setCompanionReaction({serial:Date.now(),action,phrase})} mascotStage={mascotSituation(active,rates).stage} key={active.id} profile={active} owner={app.identity.userId} superuser={app.identity.superuser} onFile={openExcel} onTable={text=>{try{const rows=parseDelimited(text);setDialog({kind:'import',workbook:{sheets:[{name:'Tabela no chat',rows}],missingFormulas:0},name:'Extrato colado no Assistente VR'});}catch(e){tell((e as Error).message);}}} onManage={(draft,confirmation)=>app.manage(active.id,draft,confirmation)} onReview={draft=>{if(draft.action==='expense')setDialog({kind:'entry',entryKind:'expense',values:draft.fields as Values});else setDialog({kind:draft.action==='income'?'assistantIncome':draft.action,seed:draft.fields});}}/>:null;
  const renderDialog=()=>{if(!dialog)return null;const close=()=>setDialog(null);
   if(dialog.kind==='profile')return <ProfileForm profile={dialog.id?app.state.profiles.find(p=>p.id===dialog.id):undefined} onClose={close} onSave={saveProfile}/>;
@@ -95,7 +95,7 @@ export default function FinanceApp(){
   if(dialog.kind==='approvals'&&app.identity?.accessOwner)return <Modal title="Painel de administração" onClose={close} wide><AccessApprovals owner={app.identity.userId}/></Modal>;
   if(dialog.kind==='guide')return <Guide onClose={close} install={installPrompt?async()=>{await (installPrompt as Event&{prompt:()=>Promise<void>}).prompt();setInstallPrompt(null);}:null}/>;
   if(!active)return null;
-  if(dialog.kind==='mascot')return <Modal title="Aparência do assistente" onClose={close}><MascotSettings value={active.mascot??DEFAULT_MASCOT} onChange={mascot=>updateProfile(p=>({...p,mascot}))}/><div className="modal-actions"><button className="button primary" onClick={close}>Concluir</button></div></Modal>;
+  if(dialog.kind==='mascot')return <Modal title="Aparência do assistente" onClose={close}><MascotSettings value={effectiveMascotPreferences(active.mascot)} onChange={mascot=>updateProfile(p=>({...p,mascot}))}/><div className="modal-actions"><button className="button primary" onClick={close}>Concluir</button></div></Modal>;
   if(dialog.kind==='assistant'&&app.identity)return <Modal title="Assistente VR" className="assistant-modal" onClose={close} wide>{assistantContent()}</Modal>;
   if(dialog.kind==='assistantIncome')return <Modal title="Revisar nova entrada" onClose={close} wide><IncomeForm profile={active} initial={dialog.seed} onCancel={close} onManage={()=>setDialog({kind:'accounts'})} onSave={entry=>{updateProfile(p=>({...p,entries:[...p.entries,entry]}));close();}}/></Modal>;
   if(dialog.kind==='entry'||dialog.kind==='bill')return <EntryForm asOf={asOf} onType={values=>setDialog({kind:'type',type:values.type,resumeValues:values,resumeDirectOnly:dialog.kind==='bill'})} initialValues={dialog.values} directOnly={dialog.kind==='bill'} profile={active} entryKind={dialog.entryKind??'expense'} onClose={close} onSave={entry=>{updateProfile(p=>({...p,entries:[...p.entries,entry]}));close();}}/>;
