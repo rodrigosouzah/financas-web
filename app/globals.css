@@ -414,6 +414,7 @@
 .vr-chat-confirm-buttons { margin-bottom: 8px; }
 
 .bank-card { border-top: 3px solid var(--bank-payment-accent, transparent); }
+.payment-card { border-top: 0; box-shadow: 0 6px 9px -5px rgba(0, 0, 0, .22); }
 .entry-table td.expense-payment-source {
  border-inline-start: 4px solid var(--expense-payment-accent);
 }
