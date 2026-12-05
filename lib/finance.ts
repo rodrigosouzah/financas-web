@@ -24,7 +24,7 @@ export type OccurrenceStatus = {paidAt?:string;receivedAt?:string;paidAmount?:nu
 export interface Profile {occurrenceStatus?:Record<string,Record<string,OccurrenceStatus>>;mascot?:MascotPreferences;expenseView?:ExpenseView;chartPreferences?:ChartPreferences;widgetCatalogVersion?:number; id:string; name:string; password?:Password; cards:BankCard[]; accounts:BankAccount[]; people:Person[]; entries:Entry[]; goals:Goal[]; savings:Saving[]; imports:ImportInfo[]; types:string[]; colors:Record<string,string>; widgets:string[]; month:string; widgetSizes?:Record<string,string> }
 export interface Workspace { schemaVersion:1; profiles:Profile[]; activeId:string|null }
 export interface Rates { date:string; fetchedAt:string; perEuro:Partial<Record<Currency,number>>; source:'ECB' }
-export const VERSION = '0.3.0-web.71';
+export const VERSION = '0.3.0-web.72';
 export const normalize = (s:string) => s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 export const today = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 export const currentMonth = () => today().slice(0,7);
@@ -43,13 +43,14 @@ export function monthString(index:number){return `${Math.floor(index/12)}-${Stri
 export function isoDate(value:string){const d=dateParts(value);return d?`${d.year}-${String(d.month).padStart(2,'0')}-${String(d.day).padStart(2,'0')}`:'';}
 export function displayDate(value:string){const d=dateParts(value);return d?`${String(d.day).padStart(2,'0')}/${String(d.month).padStart(2,'0')}/${d.year}`:value;}
 export function typeDate(value:string){if(!/^[\d/]*$/.test(value))return value;const digits=value.replaceAll('/','');if(digits.length>8)return value;return digits.slice(0,2)+(digits.length>2?'/'+digits.slice(2,4):value.endsWith('/')&&digits.length===2?'/':'')+(digits.length>4?'/'+digits.slice(4):value.endsWith('/')&&digits.length===4?'/':'');}
+const MAX_MONEY_CENTS=99_999_999_999;
 export function parseMoney(input:string,format:'comma'|'dot'='comma'):number|null {
  let s=input.trim().replace(/(?:EUR|BRL|USD|R\$|US\$|[€$\s\u00a0])/gi,'').replaceAll('−','-');let negative=false;
  if(/^\(.*\)$/.test(s)){negative=true;s=s.slice(1,-1);}if(s.startsWith('-')){negative=!negative;s=s.slice(1);}else if(s.startsWith('+'))s=s.slice(1);
  const decimal=format==='comma'?',':'.', group=format==='comma'?'.':',';
  const parts=s.split(decimal);if(parts.length>2)return null;const groups=parts[0].split(group);
  if(!groups.every(x=>/^\d+$/.test(x))||(groups.length>1&&(groups[0].length>3||groups.slice(1).some(x=>x.length!==3)))||(parts.length===2&&!/^\d{1,2}$/.test(parts[1])))return null;
- const whole=Number(groups.join(''));const cents=whole*100+Number((parts[1]??'').padEnd(2,'0'));return Number.isSafeInteger(cents)&&cents<=99999999999?(negative?-cents:cents):null;
+ const whole=Number(groups.join(''));const cents=whole*100+Number((parts[1]??'').padEnd(2,'0'));return Number.isSafeInteger(cents)&&cents<=MAX_MONEY_CENTS?(negative?-cents:cents):null;
 }
 export function inputMoney(cents:number){return (cents/100).toFixed(2).replace('.',',');}
 export function money(cents:number,currency:Currency='EUR',role:'neutral'|'expense'|'income'='neutral'){const sign=cents===0?'':role==='expense'?'−':role==='income'?'+':cents<0?'−':'';return sign+(CURRENCIES.includes(currency)?new Intl.NumberFormat('pt-PT',{style:'currency',currency}).format(Math.abs(cents)/100):new Intl.NumberFormat('pt-PT',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Math.abs(cents)/100)+' '+currency);}
@@ -98,6 +99,16 @@ export function installmentEndDate(start:string,count:number){
  const last=first.year*12+first.month+count-2;
  if(last>=2201*12)return '';
  return `${monthString(last)}-${String(Math.min(first.day,daysInMonth(last))).padStart(2,'0')}`;
+}
+export function installmentPlan(start:string,quantity:string,amount:string):{error:string}|{finalDate:string;amount:string;monthlyInstallment:string}{
+ const count=/^\d{1,3}$/.test(quantity)?Number(quantity):0;
+ const finalDate=installmentEndDate(start,count);
+ const monthly=parseMoney(amount);
+ if(monthly===null||monthly<=0)return {error:'Informe um valor mensal de parcela maior que zero.'};
+ if(!finalDate)return {error:'Confira a data da primeira parcela e informe de 2 a 360 parcelas.'};
+ const total=monthly*count;
+ if(total>MAX_MONEY_CENTS)return {error:'O valor total excede o limite permitido.'};
+ return {finalDate,amount:inputMoney(total),monthlyInstallment:inputMoney(monthly)};
 }
 function installmentAmountError(v:Values){
  if(v.mode!=='Parcelada'||!v.monthlyInstallment?.trim())return '';

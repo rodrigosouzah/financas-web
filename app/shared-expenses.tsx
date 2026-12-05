@@ -1,7 +1,7 @@
 'use client';
-import {useState,type FormEvent,type Ref} from 'react';
+import {useEffect,useRef,useState,type FormEvent,type Ref} from 'react';
 import {ArrowDownLeft,ArrowUpRight,Check,Link2,Pencil,Plus} from 'lucide-react';
-import {displayDate,inputMoney,money,sumCurrency,CURRENCIES,type Profile} from '../lib/finance';
+import {displayDate,inputMoney,money,sumCurrency,monthIndex,monthString,CURRENCIES,type Entry,type Profile} from '../lib/finance';
 import {buildSharedSchedule,openSharedTransfers,expenseColorTint,sharedTransfers,sharedPaymentVersion,type ConnectionPayer,type SharedBill,type SharedData,type SplitMode} from '../lib/shared-expenses';
 
 type Action=(input:Record<string,unknown>)=>Promise<void>;
@@ -21,19 +21,35 @@ export function SharedSummary({bills,invites,profile,onOpen}:{bills:SharedBill[]
  </section>;
 }
 
-export function SharedExpenses({data,profile,submit,error:loadError,flush,inviteInput}:{inviteInput:Ref<HTMLInputElement>;data:SharedData;profile:Profile;submit:Action;error:string;flush:()=>Promise<unknown>}){
+export function SharedExpenses({data,profile,submit,error:loadError,flush,inviteInput,initialExpense}:{initialExpense?:Entry;inviteInput:Ref<HTMLInputElement>;data:SharedData;profile:Profile;submit:Action;error:string;flush:()=>Promise<unknown>}){
  const [email,setEmail]=useState('');
  const [alias,setAlias]=useState('');
  const [color,setColor]=useState('');
  const [editing,setEditing]=useState<{id:string;alias:string;color:string}|null>(null);
  const [connectionId,setConnectionId]=useState('');
- const [entryId,setEntryId]=useState('');
- const [period,setPeriod]=useState<{first:string;last:string}|null>(null);
+ const [entryId,setEntryId]=useState(initialExpense?.id??'');
+ const [period,setPeriod]=useState<{first:string;last:string}|null>(()=>{
+  if(!initialExpense)return null;
+  const {mode,date,finalDate}=initialExpense.values;
+  const start=monthIndex(date);
+  if(start===null)return null;
+  const selected=monthIndex(profile.month)??start;
+  const end=monthIndex(finalDate);
+  const first=mode==='Avulsa'?start:Math.min(Math.max(start,selected),end??Infinity);
+  const last=mode==='Parcelada'&&end!==null&&end-first<36?end:first;
+  return {first:monthString(first),last:monthString(last)};
+ });
  const [mode,setMode]=useState<SplitMode>('half');
  const [payer,setPayer]=useState<ConnectionPayer>('owner');
  const [portion,setPortion]=useState('');
  const [leadDays,setLeadDays]=useState('0');
- const [composing,setComposing]=useState(false);
+ const [composing,setComposing]=useState(!!initialExpense);
+ const sharePersonInput=useRef<HTMLSelectElement>(null);
+ useEffect(()=>{
+  if(!initialExpense)return;
+  sharePersonInput.current?.scrollIntoView({block:'center'});
+  sharePersonInput.current?.focus({preventScroll:true});
+ },[initialExpense]);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const [notice,setNotice]=useState('');
@@ -109,7 +125,7 @@ export function SharedExpenses({data,profile,submit,error:loadError,flush,invite
    {options.length>0&&!expenseOptions.length&&<p className="muted small">Salve uma despesa neste perfil para compartilhá-la.</p>}
    {composing&&<form className="shared-form" onSubmit={share}>
     <div className="form-grid">
-     <label className="field"><span>Pessoa</span><select required value={connectionId} onChange={event=>setConnectionId(event.target.value)}><option value="">Selecione</option>{options.map(connection=><option key={connection.id} value={connection.id}>{connection.name}</option>)}</select></label>
+     <label className="field"><span>Pessoa</span><select ref={sharePersonInput} required value={connectionId} onChange={event=>setConnectionId(event.target.value)}><option value="">Selecione</option>{options.map(connection=><option key={connection.id} value={connection.id}>{connection.name}</option>)}</select></label>
      <label className="field"><span>Despesa salva neste perfil</span><select required value={entryId} onChange={event=>setEntryId(event.target.value)}><option value="">Selecione</option>{expenseOptions.map(entry=><option key={entry.id} value={entry.id}>{entry.values.description} · {displayDate(entry.values.date)}</option>)}</select></label>
      <label className="field"><span>Primeiro mês</span><input required type="month" value={first} onChange={event=>setPeriod({first:event.target.value,last:event.target.value>last?event.target.value:last})}/></label>
      <label className="field"><span>Último mês</span><input required type="month" min={first} value={last} onChange={event=>setPeriod({first,last:event.target.value})}/></label>
