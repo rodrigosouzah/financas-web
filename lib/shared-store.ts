@@ -1,3 +1,4 @@
+import {initializeOwnerLinks} from './unify-owner.ts';
 import {buildSharedSchedule,connectionAppearance,inviteEmail,projectSharedLine,sharedLineVersion,type SharedData,type SharedBill,type SharedLine,type SharedTerms,type SplitMode} from './shared-expenses.ts';
 import {isoDate,parseMoney,registeredExpenseIds,removeExpenseEntries,validateWorkspace,type Workspace} from './finance.ts';
 
@@ -121,10 +122,11 @@ export async function readShared(db:D1Database,user:SharedIdentity,versions?:Map
 
 export async function saveSharedWorkspace(db:D1Database,actor:string,revision:number,state:Workspace,updatedAt:string){
  await initializeShared(db);
+ await initializeOwnerLinks(db);
  const payload=JSON.stringify(state);
  if(revision===0){
   return db.prepare(`INSERT INTO finance_workspaces (user_id,revision,payload,updated_at)
-   VALUES (?,1,?,?) ON CONFLICT DO NOTHING RETURNING revision`).bind(actor,payload,updatedAt).first<{revision:number}>();
+   SELECT ?,1,?,? WHERE NOT EXISTS(SELECT 1 FROM finance_owner_link WHERE legacy_id=?) ON CONFLICT DO NOTHING RETURNING revision`).bind(actor,payload,updatedAt,actor).first<{revision:number}>();
  }
  const before=await db.prepare('SELECT payload FROM finance_workspaces WHERE user_id=? AND revision=?')
   .bind(actor,revision).first<{payload:string}>();
@@ -139,7 +141,7 @@ export async function saveSharedWorkspace(db:D1Database,actor:string,revision:nu
  }
  // Test the current links and workspace revision in the same statement as the write.
  const row=await db.prepare(`UPDATE finance_workspaces SET revision=revision+1,payload=?,updated_at=?
-  WHERE user_id=? AND revision=? AND NOT EXISTS(
+  WHERE user_id=? AND revision=? AND NOT EXISTS(SELECT 1 FROM finance_owner_link WHERE legacy_id=?) AND NOT EXISTS(
    SELECT 1 FROM finance_shared_bills b
    JOIN json_each(finance_workspaces.payload,'$.profiles') old ON json_extract(old.value,'$.id')=b.profile
    JOIN json_each(old.value,'$.entries') entry ON json_extract(entry.value,'$.id')=b.entry
@@ -147,7 +149,7 @@ export async function saveSharedWorkspace(db:D1Database,actor:string,revision:nu
     AND NOT EXISTS(SELECT 1 FROM finance_deleted_connections d WHERE d.connection=b.connection)
     AND NOT EXISTS(SELECT 1 FROM json_each(?,'$.profiles') p JOIN json_each(p.value,'$.entries') e
      WHERE json_extract(p.value,'$.id')=b.profile AND json_extract(e.value,'$.id')=b.entry)
-  ) RETURNING revision`).bind(payload,updatedAt,actor,revision,actor,payload).first<{revision:number}>();
+  ) RETURNING revision`).bind(payload,updatedAt,actor,revision,actor,actor,payload).first<{revision:number}>();
  if(row)return row;
  const unchanged=await db.prepare('SELECT revision FROM finance_workspaces WHERE user_id=?').bind(actor).first<{revision:number}>();
  if(unchanged?.revision===revision)throw Error('Existem despesas compartilhadas nesta seleção. Exclua a pessoa em Compartilhadas para removê-las.');

@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import {canonicalOwnerIdentity} from './owner-identity';
 import { nativeCookieIdentity } from './native-auth';
 import {configuredEmailAuth,emailIdentity} from './email-auth';
 
@@ -23,13 +24,15 @@ const CALLBACK_PATH = "/callback";
 
 export async function getBrowserIdentity():Promise<ChatGPTUser|null>{
   const external=await emailIdentity();
-  if(external.attempted)return external.user;
-  return getOriginalChatGPTIdentity();
+  if(external.attempted)return external.user?canonicalOwnerIdentity(external.user):null;
+  const original=await getOriginalChatGPTIdentity();
+  return original?canonicalOwnerIdentity(original):null;
 }
 export async function getChatGPTUser():Promise<ChatGPTUser|null>{
   const external=await emailIdentity();
-  if(external.attempted)return external.user;
-  return await getOriginalChatGPTIdentity()??await nativeCookieIdentity();
+  if(external.attempted)return external.user?canonicalOwnerIdentity(external.user):null;
+  const original=await getOriginalChatGPTIdentity();
+  return original?canonicalOwnerIdentity(original):nativeCookieIdentity();
 }
 async function getOriginalChatGPTIdentity(): Promise<ChatGPTUser | null> {
   const requestHeaders = await headers();

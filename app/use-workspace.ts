@@ -47,7 +47,7 @@ export function useWorkspace(){
     if(!response.ok)return;
     const remote=await response.json() as {userId:string;revision:number;state:unknown};
     if(stopped||dirty.current||busy.current||sequence.current!==at||owner.current?.userId!==who)return;
-    if(remote.userId!==who){setError('A conta conectada mudou. Entre novamente antes de sincronizar.');return;}
+    if(remote.userId!==who){setError('A conta conectada mudou. Recarregue o aplicativo antes de sincronizar.');return;}
     if(remote.revision<=revision.current)return;
     const next=remote.state?validateWorkspace(remote.state):EMPTY;
     latest.current=next;revision.current=remote.revision;setState(next);setStatus('Salvo na nuvem');setError('');await cache();

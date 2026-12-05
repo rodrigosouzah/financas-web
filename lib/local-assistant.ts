@@ -131,7 +131,16 @@ function query(p:Profile,text:string,today:string):LocalReply|null {
  catch(e){return reply(e instanceof Error?e.message:'Confira a conta e o período.');}
 }
 const labels:Record<string,string>={descricao:'description',nome:'name',valor:'amount',moeda:'currency',tipo:'type',categoria:'category',data:'date',parcelas:'installmentCount',modalidade:'mode',limite:'limit',vencimento:'day',final:'lastFour',prazo:'deadline',meta:'target',percentual:'share'};
-function labeled(text:string){const fields:Record<string,string>={};for(const part of text.split(/[;\n]/)){const m=part.trim().match(/^([\p{L} ]+)\s*[:=]\s*(.+)$/u);if(m&&labels[clean(m[1])])fields[labels[clean(m[1])]]=m[2].trim();}return fields;}
+function labeled(text:string){
+ const fields:Record<string,string>={};
+ for(const part of text.split(/[;\n]/)){
+  const match=part.trim().match(/^(?:(?:a|o)\s+)?([\p{L} ]+?)\s*(?:[:=]|\s+[ée]\s+)\s*(.+)$/iu);
+  if(!match)continue;
+  const label=clean(match[1]);
+  if(Object.hasOwn(labels,label))fields[labels[label]]=match[2].trim();
+ }
+ return fields;
+}
 function entityOf(text:string):AssistantAction|undefined {
  const n=clean(text),create=/\b(adicion\w*|cadastr\w*|registr\w*|lanc\w*|inclu\w*|anot\w*|cri\w*|nov[oa]|compr[aeiou]\w*|gastei|paguei|recebi|guardei|deposit\w*|economizei|reservei|gasto recorrente|despesa)\b/.test(n);
  if(!create)return;
@@ -147,11 +156,15 @@ function entityOf(text:string):AssistantAction|undefined {
  return 'expense';
 }
 function create(p:Profile,text:string,today:string,draft?:LocalDraft):LocalReply|null {
- const entity=entityOf(text)??draft?.entity;if(!entity)return null;
+ const fields=labeled(text);
+ const fieldOnly=!/[;\n]/.test(text.trim())&&Object.keys(fields).length===1;
+ const entity=(fieldOnly?undefined:entityOf(text))??draft?.entity;if(!entity)return null;
+ // Treat a labelled description/name as data, even if it mentions a number or bank.
+ if(fieldOnly&&(fields.description||fields.name))text='';
  if(/(?:^|[\s:])[-−]\s*\d/.test(text))return reply('Informe um valor positivo para o cadastro. Use Entradas para dinheiro recebido.',{unanswered:true});
  const continuing=draft?.entity===entity&&!/\b(nov[oa]|outr[oa]|registr\w*|cadastr\w*|adicion\w*|anot\w*|lanc\w*|inclu\w*)\b/.test(clean(text));
- const f={...(continuing?draft!.fields:{}),...labeled(text)},n=clean(text),waiting=continuing?draft?.waiting:undefined;
- if(waiting&&Object.keys(labeled(text)).length===0){
+ const f={...(continuing?draft!.fields:{}),...fields},n=clean(text),waiting=continuing?draft?.waiting:undefined;
+ if(waiting&&Object.keys(fields).length===0){
   const scalar=text.trim();
   if(['description','name'].includes(waiting))f[waiting]=scalar;
   if(['amount','limit','target','installmentCount','day','lastFour','share'].includes(waiting)&&/^\d+(?:[.,]\d+)?%?$/.test(scalar))f[waiting]=scalar.replace('%','').replace(/^(\d+)\.(\d{1,2})$/,'$1,$2');
@@ -239,16 +252,25 @@ function create(p:Profile,text:string,today:string,draft?:LocalDraft):LocalReply
  if(entity==='saving'&&!f.date)return ask('date','Em qual data guardou o dinheiro?');
  const prepared=prepareAssistant(p,entity,{...f,installmentCount:f.installmentCount?Number(f.installmentCount):undefined});
  if(prepared?.issues.length)return reply('Ainda preciso conferir: '+prepared.issues.join(' '),{draft:{entity,fields:f,waiting:waiting??'description'}});
- const fields=Object.fromEntries(Object.entries(f).filter(([key])=>CREATE_FIELDS[entity].includes(key)));
- if(entity!=='expense'){delete fields.amountBasis;delete fields.installmentCount;delete fields.mode;if(entity==='income')fields.mode=f.mode==='Fixa'?'Fixa':'Avulsa';}
- if(entity==='expense'){delete fields.name;delete fields.lastFour;delete fields.day;delete fields.cardKind;}
- return reply('Preparei o cadastro localmente, sem usar IA externa. Confira os dados e clique em Confirmar e salvar.',{commands:[command(entity,fields)]});
+ const proposalFields=Object.fromEntries(Object.entries(f).filter(([key])=>CREATE_FIELDS[entity].includes(key)));
+ if(entity!=='expense'){delete proposalFields.amountBasis;delete proposalFields.installmentCount;delete proposalFields.mode;if(entity==='income')proposalFields.mode=f.mode==='Fixa'?'Fixa':'Avulsa';}
+ if(entity==='expense'){delete proposalFields.name;delete proposalFields.lastFour;delete proposalFields.day;delete proposalFields.cardKind;}
+ return reply('Preparei o cadastro localmente, sem usar IA externa. Confira os dados e clique em Confirmar e salvar.',{commands:[command(entity,proposalFields)]});
 }
 /** Deterministic grammar, not a language model. Unknown or ambiguous requests never fall through to an API. */
 export function localAssistant(p:Profile,text:string,today:string,rawDraft?:unknown):LocalReply {
  if(text.length>5000||!isoDate(today))return reply('Use uma mensagem de até 5.000 caracteres e uma data válida.',{unanswered:true});
  const n=clean(text),draft=validLocalDraft(rawDraft);
  if(/^(cancelar|cancela|esqueca|esquece|nova conversa|recomecar)[.! ]*$/.test(n))return reply('Rascunho cancelado. O que deseja fazer agora?');
+ const result=localRequest(p,text,today,n,draft);
+ return draft&&!result.commands&&!result.draft?{...result,draft}:result;
+}
+
+function localRequest(p:Profile,text:string,today:string,n:string,draft?:LocalDraft):LocalReply {
+ const fields=labeled(text);
+ if(!/[;\n]/.test(text.trim())&&Object.keys(fields).length===1&&(fields.description||fields.name)){
+  return draft?create(p,text,today,draft)!:reply('Entendi o campo. Inicie o cadastro informando o que deseja registrar, por exemplo “Registrar despesa”, e depois envie a descrição.');
+ }
  if(/\b(backup|copia de seguranca)\b/.test(n)&&!/\b(restaur|import|apag|exclu)/.test(n))return reply('Posso gerar uma cópia JSON. Clique em Baixar backup JSON.',{backup:true});
  const faq=answerFAQ(text);if(faq)return reply(faq.id==='capabilities'?'No modo local posso consultar totais e preparar novos cadastros de despesas, entradas, cartões, contas, pessoas, objetivos e poupança. Peço os dados faltantes e você revisa antes de salvar. Não edito nem excluo registros existentes por conversa. Não uso API externa.':faq.answer);
  if(/^(oi|ola|bom dia|boa tarde|boa noite|e ai|ajuda)[!. ]*$/.test(n))return reply('Olá! Posso consultar totais, cadastrar despesas, entradas, cartões, contas e objetivos sem API. Ex.: “Quanto gastei neste mês?” ou “Gastei 95 euros em Crossfit hoje na conta BBVA final 1234, tipo Saúde”.');

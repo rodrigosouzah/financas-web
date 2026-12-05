@@ -55,3 +55,20 @@ test('bank and bare ending select a single payment destination across cards and 
  assert.equal(localAssistant(p,'Conta Banco Exemplo 0001',date,collision.draft).draft?.fields.accountId,'a2');
  assert.equal(localAssistant(p,'Cartão Banco Exemplo 0001',date,collision.draft).draft?.fields.cardId,'c');
 });
+
+test('labelled description follow-ups preserve the pending expense through an unrelated query',()=>{
+ const p=fixture();
+ const start=localAssistant(p,'Registrar despesa',date);
+ assert.equal(start.draft?.waiting,'description');
+ const lookup=localAssistant(p,'Quanto gastei neste mês?',date,start.draft);
+ assert.deepEqual(lookup.draft,start.draft);
+ for(const text of ['descrição é Atividade Exemplo','A descrição é Atividade Exemplo','Descrição: Atividade Exemplo','Atividade Exemplo']){
+  const result=localAssistant(p,text,date,lookup.draft);
+  assert.equal(result.draft?.fields.description,'Atividade Exemplo',result.reply);
+  assert.equal(result.draft?.waiting,'amount');
+ }
+ const tooLate=localAssistant(p,'descrição é Atividade Exemplo',date);
+ assert.match(tooLate.reply,/Inicie o cadastro/);
+ assert.equal(tooLate.commands,undefined);
+ assert.equal(localAssistant(p,'cancelar',date,start.draft).draft,undefined);
+});
