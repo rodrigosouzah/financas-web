@@ -424,3 +424,16 @@
 .installment-cell { display:flex; align-items:center; justify-content:center; gap:4px; white-space:nowrap; }
 .entry-table .installment-edit { flex-shrink:0; width:24px; height:28px; padding:0; color:var(--blue); }
 .entry-table td.quantity-column input { font-variant-numeric:tabular-nums; }
+
+.shared-receivables-details {
+ display:flex;
+ flex-direction:column;
+ gap:5px;
+ min-width:0;
+ min-height:0;
+ overflow:auto;
+}
+.shared-receivables-people { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:11px; }
+.shared-receivables-people>span { display:inline-flex; align-items:baseline; gap:5px; }
+.shared-receivables-people .money { font-size:11px; }
+.shared-receivables-details .statement { overflow:visible; min-height:0; flex:none; }

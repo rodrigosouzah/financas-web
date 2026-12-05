@@ -1,4 +1,5 @@
-import {charges, dateParts, emptyValues, inputMoney, monthIndex, monthString, normalize, parseMoney, parseShare, registeredExpenseIds, sumCurrency, type Currency, type Entry, type Mode, type Profile} from './finance.ts';
+import {confirmedOccurrence} from './bill-control.ts';
+import {charges, dateParts, emptyValues, inputMoney, monthIndex, monthString, normalize, parseMoney, parseShare, registeredExpenseIds, sumCurrency, type Charge, type Currency, type Entry, type Mode, type Profile} from './finance.ts';
 
 export const SHARE_MODES = ['half','full','amount','percent'] as const;
 export type SplitMode = typeof SHARE_MODES[number];
@@ -214,6 +215,50 @@ export function sharedPaymentsToSend(bills:SharedBill[],month:string,profileId:s
  }
  const items=[...recipients.values()].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')||a.currency.localeCompare(b.currency));
  return {totals:sumCurrency(items),items};
+}
+
+export function reimbursementsToReceive(profile:Profile,bills:SharedBill[],chargesThisMonth:Charge[]){
+ const {id:profileId,month}=profile;
+ const transfers=sharedTransfers(bills,month,profileId).filter(line=>!line.owes);
+ const connectedEntries=new Set(bills.flatMap(bill=>
+  bill.ownProfileId===profileId&&bill.ownEntryId&&bill.state==='accepted'&&bill.lines.some(line=>line.month===month)
+   ?[bill.ownEntryId]:[]));
+ const linksByName=new Map<string,Set<string>>();
+ for(const line of transfers){
+  if(!line.connectionId)continue;
+  const name=normalize(line.person);
+  const links=linksByName.get(name)??new Set<string>();
+  links.add(line.connectionId);
+  linksByName.set(name,links);
+ }
+ const rows=transfers.map(line=>({
+  id:'shared:'+line.billId+':'+(line.sourceMonth??line.month),title:line.title,date:line.transferDate,
+  person:line.person,identity:line.connectionId?'connection:'+line.connectionId:'name:'+normalize(line.person),
+  currency:line.currency,amount:line.share,confirmed:!!line.paidAt,
+ }));
+ for(const charge of chargesThisMonth){
+  if(charge.entry.kind!=='expense'||charge.share<=0||connectedEntries.has(charge.entry.id))continue;
+  const amount=Math.round(charge.amount*charge.share/10000);
+  if(!amount)continue;
+  const name=normalize(charge.person);
+  const links=linksByName.get(name);
+  const identity=links?.size===1?'connection:'+links.values().next().value:'name:'+name;
+  rows.push({
+   id:'local:'+charge.entry.id,title:charge.entry.values.description,date:month+'-'+String(charge.day).padStart(2,'0'),
+   person:charge.person,identity,currency:charge.currency,amount,confirmed:confirmedOccurrence(profile,charge,'receivedAt'),
+  });
+ }
+ const pendingByPerson=new Map<string,{id:string;name:string;currency:Currency;amount:number}>();
+ for(const row of rows){
+  if(row.confirmed)continue;
+  const id=JSON.stringify([row.identity,row.currency]);
+  const existing=pendingByPerson.get(id);
+  if(existing)existing.amount+=row.amount;
+  else pendingByPerson.set(id,{id,name:row.person||'Pessoa a definir',currency:row.currency,amount:row.amount});
+ }
+ const items=[...pendingByPerson.values()].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')||a.currency.localeCompare(b.currency));
+ const statement=rows.sort((a,b)=>Number(a.confirmed)-Number(b.confirmed)||a.date.localeCompare(b.date)||a.person.localeCompare(b.person,'pt-BR'));
+ return {items,statement,pending:sumCurrency(items),received:sumCurrency(rows.filter(row=>row.confirmed))};
 }
 
 export function overdueSharedPayments(bills:SharedBill[],date:string,profileId:string){

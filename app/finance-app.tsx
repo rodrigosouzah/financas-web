@@ -4,7 +4,7 @@ import {ShieldCheck,MessageCircle,House,CreditCard,ArrowDownLeft,ArrowUpRight,Ta
 import {DateInput} from './date-input';
 import {useSharedExpenses} from './use-shared-expenses';
 import {SharedExpenses,SharedSummary,SharedTransferCalendar} from './shared-expenses';
-import {expenseColorTint,overdueSharedPayments,protectedExpenseIds,receivedExpenseAmount,receivedExpenseRows,sharedExpenseDisplayIds,sharedPaymentsToSend,type ReceivedExpenseRow,type SharedBill} from '../lib/shared-expenses';
+import {expenseColorTint,overdueSharedPayments,protectedExpenseIds,receivedExpenseAmount,receivedExpenseRows,reimbursementsToReceive,sharedExpenseDisplayIds,sharedPaymentsToSend,type ReceivedExpenseRow,type SharedBill} from '../lib/shared-expenses';
 import {useWorkspace} from './use-workspace';
 import {WidgetGrid} from './widget-grid';
 import {PaymentCalendar} from './payment-calendar';
@@ -333,7 +333,7 @@ export default function FinanceApp(){
  </div>;
 }
 
-const WIDGETS=[{id:'overdue',title:'Pendentes de pagamento',icon:TriangleAlert,size:'2'},{id:'upcoming',title:'Próximos vencimentos',icon:CalendarDays,size:'2'},{id:'balance',title:'Resultado previsto do mês',icon:Wallet,size:'1'},{id:'income',title:'Entradas',icon:ArrowUpRight,size:'1'},{id:'payments',title:'A pagar no mês',icon:ArrowDownLeft,size:'1'},{id:'refunds',title:'Reembolsos',icon:Users,size:'2'},{id:'sharedPayments',title:'A enviar por pessoa',icon:Send,size:'2'},{id:'cards',title:'Cartões a pagar',icon:CreditCard,size:'2'},{id:'accounts',title:'Contas',icon:Landmark,size:'big'},{id:'savings',title:'Poupança Objetiva',icon:Target,size:'big'},{id:'installments',title:'Parcelamentos',icon:CalendarDays,size:'big'},{id:'brazil',title:'Enviar para o Brasil',icon:Send,size:'2'},{id:'types',title:'Gastos por tipo',icon:ChartPie,size:'big'},{id:'exchange',title:'Câmbio',icon:RefreshCw,size:'1'},{id:'annualExpenses',title:'Despesas em 12 meses',icon:ChartColumn,size:'big'},{id:'calendar',title:'Calendário de pagamentos',icon:CalendarDays,size:'tall'}];
+const WIDGETS=[{id:'overdue',title:'Pendentes de pagamento',icon:TriangleAlert,size:'2'},{id:'upcoming',title:'Próximos vencimentos',icon:CalendarDays,size:'2'},{id:'balance',title:'Resultado previsto do mês',icon:Wallet,size:'1'},{id:'income',title:'Entradas',icon:ArrowUpRight,size:'1'},{id:'payments',title:'A pagar no mês',icon:ArrowDownLeft,size:'1'},{id:'refunds',title:'Compartilhadas',icon:Users,size:'2'},{id:'sharedPayments',title:'A enviar por pessoa',icon:Send,size:'2'},{id:'cards',title:'Cartões a pagar',icon:CreditCard,size:'2'},{id:'accounts',title:'Contas',icon:Landmark,size:'big'},{id:'savings',title:'Poupança Objetiva',icon:Target,size:'big'},{id:'installments',title:'Parcelamentos',icon:CalendarDays,size:'big'},{id:'brazil',title:'Enviar para o Brasil',icon:Send,size:'2'},{id:'types',title:'Gastos por tipo',icon:ChartPie,size:'big'},{id:'exchange',title:'Câmbio',icon:RefreshCw,size:'1'},{id:'annualExpenses',title:'Despesas em 12 meses',icon:ChartColumn,size:'big'},{id:'calendar',title:'Calendário de pagamentos',icon:CalendarDays,size:'tall'}];
 function Statement({items,onClick}:{items:{id:string;name:string;detail?:string;amount:number;currency:Currency;role?:'expense'|'income'|'neutral'}[];onClick?:(id:string)=>void}){return <div className="statement">{items.length?items.map(x=><button key={x.id} onClick={()=>onClick?.(x.id)} disabled={!onClick}><span className="statement-name"><strong>{x.name}</strong>{x.detail&&<small>{x.detail}</small>}</span><Flag currency={x.currency}/><Money amount={x.amount} currency={x.currency} role={x.role??'expense'}/></button>):<p className="muted small">Os detalhes aparecerão conforme você adicionar os dados.</p>}</div>;}
 interface WidgetProps{id:string;sharedBills:SharedBill[];onOpenShared:()=>void;asOf:string;profile:Profile;rates:Rates|null;ratesBusy:boolean;rateError:string;banks:BankBrand[];income:ReturnType<typeof eurTotal>;expense:ReturnType<typeof eurTotal>;refund:ReturnType<typeof eurTotal>;charges:ReturnType<typeof charges>;onPage:(p:Page)=>void;onInvoice:(id:string|null,day?:number,mode?:CalendarMode,direction?:CalendarDirection,openOnly?:boolean)=>void;onOpenBill:(month:string,cardId?:string,entryId?:string)=>void;calendarOpen:boolean;onCalendarOpen:(value:boolean)=>void;onRefresh:()=>void;onChartChange:(prefs:Partial<ChartPreferences>)=>void}
 function WidgetContent({id,sharedBills,onOpenShared,asOf,profile:p,rates,ratesBusy,rateError,income,expense,refund,charges:items,onPage,onInvoice,onOpenBill,calendarOpen,onCalendarOpen,onRefresh,onChartChange}:WidgetProps){
@@ -366,12 +366,22 @@ function WidgetContent({id,sharedBills,onOpenShared,asOf,profile:p,rates,ratesBu
   </div>;
  }
  if(id==='refunds'){
-  const all=items.filter(c=>c.entry.kind==='expense'&&c.share>0).map(c=>({...c,received:confirmedOccurrence(p,c,'receivedAt'),amount:Math.round(c.amount*c.share/10000)}));
-  const pending=all.filter(c=>!c.received);
-  const received=all.filter(c=>c.received);
-  const byPerson=new Map<string,Record<Currency,number>>();
-  for(const c of pending){const amounts=byPerson.get(c.person)||{EUR:0,BRL:0,USD:0};amounts[c.currency]+=c.amount;byPerson.set(c.person,amounts);}
-  return <div className="widget-split"><div className="widget-total"><small>A receber</small><MultiMoney totals={sumCurrency(pending)} role="income"/><small>Confirmado no mês</small><MultiMoney totals={sumCurrency(received)} role="income"/></div><Statement items={[...byPerson].flatMap(([name,totals])=>CURRENCIES.filter(c=>totals[c]).map(c=>({id:name+c,name:name||'Pessoa a definir',amount:totals[c],currency:c,role:'income' as const})))}/></div>;
+  const {pending,received,items:people,statement}=reimbursementsToReceive(p,sharedBills,items);
+  return <div className="widget-split shared-receivables-widget">
+   <div className="widget-total">
+    <small>Total a receber</small><MultiMoney totals={pending} role="income"/>
+    <small>Confirmado no mês</small><MultiMoney totals={received} role="income"/>
+   </div>
+   {statement.length?<div className="shared-receivables-details">
+    <div className="shared-receivables-people" aria-label="Valores a receber por pessoa">
+     {people.map(person=><span key={person.id}>{person.name} <Money amount={person.amount} currency={person.currency} role="income"/></span>)}
+    </div>
+    <Statement items={statement.map(line=>({
+     id:line.id,name:line.title,detail:[line.person||'Pessoa a definir',displayDate(line.date).slice(0,5),line.confirmed?'Confirmado':null].filter(Boolean).join(' · '),
+     currency:line.currency,amount:line.amount,role:'income',
+    }))} onClick={onOpenShared}/>
+   </div>:<p className="muted small">Nenhum valor a receber no mês selecionado.</p>}
+  </div>;
  }
  if(id==='accounts')return <div className="accounts-home-widget"><small>Pagamentos por conta no mês</small><div className="accounts-home-list">{p.accounts.length?p.accounts.map(account=>{const flow=accountMonthFlow(p,account);return <article key={account.id}><div><strong>{account.name}{account.lastFour?' • '+account.lastFour:''}</strong><Flag currency={account.currency}/><Money amount={flow.openDebits} currency={account.currency} role="expense"/></div><small>Débitos {money(flow.amount,account.currency,'expense')} · Entradas {money(flow.income,account.currency,'income')}</small><small>Reembolsos a receber {money(flow.refunds-flow.received,account.currency,'income')} · Confirmados {money(flow.received,account.currency,'income')}</small>{flow.foreign.length>0&&<small className="negative">Revise os vínculos em outra moeda.</small>}</article>;}):<div className="widget-empty"><Landmark size={24}/><span>Cadastre uma conta bancária para acompanhar os pagamentos vinculados.</span></div>}</div><button className="text-button" onClick={()=>onPage('accounts')}>Ver contas<ArrowRight size={13}/></button></div>;
  if(id==='cards'){const totals=sumCurrency(p.cards.filter(c=>c.kind==='Crédito').map(c=>({amount:cardSummary(p,c).rows.filter(row=>!confirmedOccurrence(p,row,'paidAt')).reduce((sum,row)=>sum+row.amount,0),currency:c.currency})));return <div className="widget-split"><div className="widget-total"><MultiMoney totals={totals} role="expense"/><small>Em aberto no mês selecionado</small></div><Statement items={p.cards.filter(c=>c.kind==='Crédito').map(c=>({id:c.id,name:c.name,detail:'•••• '+c.lastFour,amount:cardSummary(p,c).rows.filter(row=>!confirmedOccurrence(p,row,'paidAt')).reduce((sum,row)=>sum+row.amount,0),currency:c.currency}))} onClick={onInvoice}/></div>;}
