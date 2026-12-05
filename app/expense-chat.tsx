@@ -1,5 +1,5 @@
 'use client';
-import {sendReportToMac} from './assistant-reports';
+import {openReportHandoff,sendReportToMac} from './assistant-reports';
 import type {LocalDraft} from '../lib/local-assistant';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {ArrowUp,Check,ClipboardCheck,FileSpreadsheet,MessageSquarePlus,Paperclip} from 'lucide-react';
@@ -12,7 +12,7 @@ import type {ChatMessage} from '../lib/expense-chat';
 
 interface Reply {
  reply:string; error?:string; review?:ReviewedPlan; receipt?:PlanReceipt; signature?:string;
- draft?:LocalDraft;source?:string;unanswered?:boolean;backup?:boolean;
+ draft?:LocalDraft;proposalDraft?:LocalDraft;source?:string;unanswered?:boolean;backup?:boolean;
 }
 const ENTITY_NAMES={expense:'Despesas',income:'Entradas',card:'Cartões',account:'Contas',person:'Compartilhadas',goal:'Poupança Objetiva',saving:'Poupança Objetiva',settings:'Início',type:'Despesas'};
 const VERBS={create:'Criar',update:'Alterar',delete:'Excluir',clear:'Apagar grupo',confirm:'Confirmar ocorrência',reopen:'Reabrir ocorrência'};
@@ -77,15 +77,18 @@ export function AssistantChat({profile,owner,admin,flush,onManage,onOpen,onTable
   await onFile(file);
  }
 
- async function send(event:FormEvent) {
+ function send(event:FormEvent) {
   event.preventDefault();
-  if(acting.current||sessionEnded||!input.trim())return;
-  if(table){
+  void sendMessage(input);
+ }
+ async function sendMessage(message:string) {
+  if(acting.current||sessionEnded||!message.trim())return;
+  if(isPastedTable(message)){
    if(review){setError('Confirme ou descarte a proposta antes de revisar a tabela.');return;}
-   onTable(input);
+   onTable(message);
    return;
   }
-  const content=input.trim();
+  const content=message.trim();
   if(content.length>5000){setError('Use até 5.000 caracteres ou importe uma tabela.');return;}
   const userMessage:ChatMessage={role:'user',content};
   const earlier:ChatMessage[]=[];
@@ -106,7 +109,7 @@ export function AssistantChat({profile,owner,admin,flush,onManage,onOpen,onTable
    if(controller.signal.aborted)return;
    const response=await fetch('/api/expense-chat',{
     method:'POST',headers:{'Content-Type':'application/json','X-Financas-Owner':owner},
-    body:JSON.stringify({profileId:profile.id,today:today(),localDraft,messages:[...earlier,userMessage]}),
+    body:JSON.stringify({profileId:profile.id,today:today(),localDraft,proposalDraft:pending?.review?pending.proposalDraft:undefined,messages:[...earlier,userMessage]}),
     signal:controller.signal
    });
    const result=await response.json() as Reply;
@@ -118,7 +121,8 @@ export function AssistantChat({profile,owner,admin,flush,onManage,onOpen,onTable
    setInput('');
    setLocalDraft(result.draft);
    setReportStatus('');
-   setPending(result.review||result.backup?result:null);
+   setPending(previous=>result.review||result.backup?result:
+    previous?.review&&previous.proposalDraft&&!result.draft&&!result.reply.startsWith('Rascunho cancelado.')?previous:null);
    setApplied([]);
    setConfirmation('');
   } catch(e) {
@@ -136,7 +140,22 @@ export function AssistantChat({profile,owner,admin,flush,onManage,onOpen,onTable
   if(!question||!answer||reportBusy)return;
   const pair=question+'\n'+answer,id=reportIds.current[pair]??crypto.randomUUID();reportIds.current[pair]=id;
   setReportBusy(true);setReportStatus('');
-  try{const response=await fetch('/api/assistant-reports',{method:'POST',headers:{'Content-Type':'application/json','X-Financas-Owner':owner},body:JSON.stringify({id,question,answer,version:VERSION})});const data=await response.json() as {error?:string};if(!response.ok)throw Error(data.error||'Não foi possível registrar.');setReportStatus(dispatch?await sendReportToMac(owner,[id]):'Problema registrado no log. Obrigado!');}catch(e){setReportStatus((e as Error).message);}finally{setReportBusy(false);}
+  let handoff:Window|undefined,launchError:unknown;
+  if(dispatch){try{handoff=openReportHandoff();}catch(error){launchError=error;}}
+  try{
+   const response=await fetch('/api/assistant-reports',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-Financas-Owner':owner},
+    body:JSON.stringify({id,question,answer,version:VERSION})
+   });
+   const result=await response.json() as {error?:string};
+   if(!response.ok)throw Error(result.error||'Não foi possível registrar.');
+   if(launchError instanceof Error)throw Error('Relato salvo. '+launchError.message);
+   setReportStatus(handoff?await sendReportToMac(owner,[id],handoff):'Problema registrado no log. Obrigado!');
+  }catch(error){
+   if(handoff&&!handoff.closed)handoff.close();
+   setReportStatus(error instanceof Error?error.message:'Não foi possível encaminhar o relato.');
+  }finally{setReportBusy(false);}
  }
 
  async function apply() {
@@ -216,6 +235,14 @@ export function AssistantChat({profile,owner,admin,flush,onManage,onOpen,onTable
     </div>
    </div>}
    {error&&<p className="negative vr-chat-feedback" role="alert">{error}</p>}
+   {localDraft?.waiting==='description'&&localDraft.fields.description&&
+    (localDraft.entity==='expense'||localDraft.entity==='income')&&<div className="toolbar-actions vr-chat-confirm-buttons">
+     <button type="button" className="button primary" disabled={!!busy||sessionEnded} onClick={()=>void sendMessage('Sim')}>Confirmar descrição</button>
+     <button type="button" className="button" disabled={!!busy||sessionEnded} onClick={()=>{
+      setInput(localDraft.fields.description);
+      requestAnimationFrame(()=>{editor.current?.focus();editor.current?.select();});
+     }}>Editar descrição</button>
+    </div>}
    <form className={'vr-chat-compose '+(dragging?'chat-drop-active':'')} onSubmit={send} onDragOver={event=>{
     if(!busy&&event.dataTransfer.types.includes('Files')){event.preventDefault();setDragging(true);}
    }} onDragLeave={event=>{
@@ -228,7 +255,7 @@ export function AssistantChat({profile,owner,admin,flush,onManage,onOpen,onTable
    }}>
     <textarea ref={editor} aria-label="Sua mensagem" value={input} onChange={event=>setInput(event.target.value)} rows={1}
      maxLength={200000} disabled={!!busy||sessionEnded}
-     placeholder={review?'Peça uma correção à proposta…':'Escreva sua mensagem'}
+     placeholder={localDraft?.waiting==='description'?localDraft.fields.description?'Digite “Sim” ou um novo nome':'Digite o nome para a descrição':review?'Peça uma correção à proposta…':'Escreva sua mensagem'}
      onKeyDown={event=>{
       if(event.key!=='Enter'||event.shiftKey||event.nativeEvent.isComposing||event.keyCode===229)return;
       event.preventDefault();

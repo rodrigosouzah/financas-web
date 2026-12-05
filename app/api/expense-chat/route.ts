@@ -1,4 +1,4 @@
-import {localAssistant} from '../../../lib/local-assistant';
+import {localAssistant,validLocalDraft} from '../../../lib/local-assistant';
 import {env} from 'cloudflare:workers';
 import {approvalDenied,isAccessOwner} from '../../account-access';
 import {getChatGPTUser} from '../../chatgpt-auth';
@@ -51,9 +51,9 @@ export async function POST(request:Request) {
  const last=messages.at(-1)!.content;
  const help=!image&&answerFAQ(last);
  if(help&&body.useAI===true)return respond({reply:help.id==='capabilities'?SUPERUSER_HELP:help.answer,source:'faq'});
- if(!image&&/^(gere? (um )?|baixar |quero (um )?)?backup( json)?[.!]?$/i.test(last.trim()))return respond({reply:'Baixe uma cópia JSON do seu espaço financeiro.',backup:true});
+ if(!image&&/^(gere? (um )?|baixar |quero (um )?)?backup( json)?[.!]?$/i.test(last.trim()))return respond({reply:'Baixe uma cópia JSON do seu espaço financeiro.',backup:true,...(body.useAI!==true?{draft:validLocalDraft(body.localDraft)}:{})});
  if(body.useAI!==true){
-  const local=image?{reply:'A leitura de imagens precisa de IA externa. Importe Excel/CSV sem API ou escolha explicitamente Usar IA externa.',source:'local',unanswered:true}:localAssistant(profile,last,body.today,body.localDraft);
+  const local=image?{reply:'A leitura de imagens precisa de IA externa. Importe Excel/CSV sem API ou escolha explicitamente Usar IA externa.',source:'local',unanswered:true}:localAssistant(profile,last,body.today,body.localDraft,body.proposalDraft);
   if(!('commands' in local)||!local.commands?.length)return respond(local);
   const secret=config.ASSISTANT_SIGNING_SECRET||config.OPENAI_API_KEY;
   if(!secret)return respond({error:'A assinatura das propostas ainda não está configurada.'},503);

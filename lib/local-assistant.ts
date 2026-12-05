@@ -5,7 +5,7 @@ import {normalize,isoDate,monthIndex,monthString,money,type Profile,type Currenc
 import {CREATE_FIELDS,type PlanCommand} from './assistant-plan.ts';
 
 export interface LocalDraft {entity:AssistantAction;fields:Record<string,string>;waiting:string}
-export interface LocalReply {reply:string;commands?:PlanCommand[];backup?:boolean;draft?:LocalDraft;unanswered?:boolean;source:'local'}
+export interface LocalReply {reply:string;commands?:PlanCommand[];backup?:boolean;draft?:LocalDraft;proposalDraft?:LocalDraft;unanswered?:boolean;source:'local'}
 const clean=(s:string)=>s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/\s+/g,' ').trim();
 const ACTIONS:AssistantAction[]=['expense','income','card','account','person','goal','saving'];
 const allowed=new Set(['description','type','mode','amount','amountBasis','currency','category','personId','share','date','finalDate','installmentCount','cardId','accountId','name','lastFour','cardKind','limit','day','target','deadline','goalId','timing']);
@@ -141,22 +141,50 @@ function labeled(text:string){
  }
  return fields;
 }
-const descriptionPrefix=/^(?:(?:o|a)\s+)?(?:nome|descri[cç][aã]o)\s*(?:[:=]\s*|\s+(?:[ée]|de)\s+)|^chamad[oa]\s+/iu;
-const descriptionDetails=/(?<![\p{L}\d])(?:\d+(?:[.,]\d+)*\s*(?:€|(?:euros?|reais|real|d[óo]lar(?:es)?|EUR|BRL|USD)\b)|(?:€|R\$|US\$|(?:EUR|BRL|USD)\b)\s*\d+|\d{1,2}\/\d{1,2}\/\d{4}\b|\d{4}-\d{2}-\d{2}\b|(?:primeir[oa]\s+(?:pagamento|parcela)|(?:na|pela|no|pelo)\s+(?:conta|cart[aã]o)|(?:categoria|tipo)\s*[:=]|(?:conta|cart[aã]o)\s+(?=[^;\n]*\b\d{4}\b)|hoje\b|ontem\b|amanh[aã]\b))/iu;
+const descriptionPrefix=/^(?:(?:o|a)\s+)?(?:nome|descri[cç][aã]o)(?:\s+d[aeo]\s+(?:despesa|compra|lan[cç]amento|entrada))?\s*(?:[:=]\s*|\s+(?:[ée]|de|pode ser|deve ser)\s+)|^chamad[oa]\s+/iu;
+const descriptionCorrection=/^(?:(?:por favor\s*[,]?\s*)?(?:corrij[ao]|corrigir|mud[ae]|mudar|troc[ae]|trocar|alter[ae]|alterar|ajust[ae]|ajustar)\s+(?:(?:o|a)\s+)?(?:nome|descri[cç][aã]o)(?:\s+d[aeo]\s+(?:despesa|compra|lan[cç]amento|entrada))?\s+(?:para|por)\s+)/iu;
+const descriptionDetails=/(?<![\p{L}\d])(?:(?:valor\s*(?:de|[:=])\s*)?\d+(?:[.,]\d+)*\s*(?:€|(?:euros?|reais|real|d[óo]lar(?:es)?|EUR|BRL|USD)\b)|(?:€|R\$|US\$|(?:EUR|BRL|USD)\b)\s*\d+|\d{1,2}\/\d{1,2}\/\d{4}\b|\d{4}-\d{2}-\d{2}\b|(?:primeir[oa]\s+(?:pagamento|parcela)|(?:na|pela|no|pelo)\s+(?:conta|cart[aã]o)|(?:categoria|tipo)\s*[:=]|(?:conta|cart[aã]o)\s+(?=[^;\n]*\b\d{4}\b)|(?:[Dd]ia|[Pp]ago)\s+(?:hoje|ontem|amanh[aã])\b))/iu;
 
 function descriptionParts(text:string){
- const name=text.trim().replace(descriptionPrefix,'');
- const boundary=name.search(descriptionDetails);
- if(boundary<0)return {description:name,details:''};
- return {
-  description:name.slice(0,boundary).replace(/[\s,;:–-]+$/u,'').replace(/\s+(?:e|em|no|na|de|dia)$/iu,'').trim(),
-  details:name.slice(boundary)
- };
+ const name=text.trim().replace(/^[éÉ]\s+/u,'');
+ const quoted=name.match(/^(?:"([^"]+)"|“([^”]+)”|'([^']+)')/u);
+ if(quoted)return {description:(quoted[1]??quoted[2]??quoted[3]).trim(),details:name.slice(quoted[0].length).trim()};
+ const separator=name.search(/[;\n]/);
+ const first=separator<0?name:name.slice(0,separator);
+ const boundary=first.search(descriptionDetails);
+ const end=boundary<0?first.length:boundary;
+ const description=first.slice(0,end).replace(/[\s,;:–-]+$/u,'').replace(/\s+(?:e|em|no|na|de|dia)$/iu,'').trim();
+ return {description,details:(first.slice(end)+(separator<0?'':name.slice(separator))).trim()};
 }
+
+function explicitDescription(text:string){
+ const start=text.match(descriptionPrefix)||text.match(descriptionCorrection);
+ if(start)return descriptionParts(text.slice(start[0].length));
+ // Keep surrounding fields when the label appears on a separate line or after a semicolon.
+ const segments=text.split(/([;\n])/u);
+ for(let i=2;i<segments.length;i+=2){
+  const prefix=segments[i].trimStart().match(descriptionPrefix);
+  if(!prefix)continue;
+  const {description,details}=descriptionParts(segments[i].trimStart().slice(prefix[0].length));
+  segments[i]=details;
+  return {description,details:segments.join('')};
+ }
+}
+
+const freshRegistration=/^(?:(?:por favor|quero|preciso|pode|vamos)\s*,?\s+)*(?:(?:registr\w*|cadastr\w*|adicion\w*|anot\w*|lanc\w*|inclu\w*|cri\w*)\s+(?:(?:um|uma|outr[oa]|nov[oa])\s+)*|(?:outr[oa]|nov[oa])\s+)(?:despesa|gasto|entrada|cartao|conta bancaria|conta|pessoa|objetivo|meta)\b/;
+const isPaymentEntry=(entity:AssistantAction|undefined)=>entity==='expense'||entity==='income';
+
+function inlinePaymentDescription(text:string){
+ const marker=/\bcom\s+(?:(?:o|a)\s+)?(?:nome|descri[cç][aã]o)\s*(?::|=|\s+de\b)\s*/iu.exec(text);
+ if(!marker)return;
+ const {description,details}=descriptionParts(text.slice(marker.index+marker[0].length));
+ if(description)return {description,details:text.slice(0,marker.index)+details};
+}
+const askDescription='Qual nome você quer usar na descrição? Envie apenas o nome, por exemplo “Academia”.';
 function entityOf(text:string):AssistantAction|undefined {
- const n=clean(text),create=/\b(adicion\w*|cadastr\w*|registr\w*|lanc\w*|inclu\w*|anot\w*|cri\w*|nov[oa]|compr[aeiou]\w*|gastei|paguei|recebi|guardei|deposit\w*|economizei|reservei|gasto recorrente|despesa)\b/.test(n);
+ const n=clean(text),create=/\b(adicion\w*|cadastr\w*|registr\w*|lanc\w*|inclu\w*|anot\w*|cri\w*|nov[oa]|compr[aeiou]\w*|gastei|paguei|recebi|guardei|deposit\w*|economizei|reservei|gasto (?:recorrente|fixo|mensal)|despesa)\b/.test(n);
  if(!create)return;
- if(/\b(despesa|compra|gastei|comprei|gasto recorrente)\b/.test(n))return 'expense';
+ if(/\b(despesa|compra|gastei|comprei|gasto (?:recorrente|fixo|mensal))\b/.test(n))return 'expense';
  if(/\b(entrada|renda|salario|recebi|recebimento)\b/.test(n))return 'income';
  if(/\bcartao\b/.test(n.split(/[;\n]/)[0]))return 'card';
  if(/\b(cartao|cartoes)\b/.test(n)&&/\b(novo cartao|cadastrar cartao|cadastre.*cartao|registrar cartao|registre.*cartao|criar cartao|crie.*cartao|adicion\w*.*cartao|incluir.*cartao)\b/.test(n))return 'card';
@@ -168,33 +196,40 @@ function entityOf(text:string):AssistantAction|undefined {
  return 'expense';
 }
 function create(p:Profile,text:string,today:string,draft?:LocalDraft):LocalReply|null {
+ const explicit=explicitDescription(text);
+ const newRegistration=freshRegistration.test(clean(explicit?.details??text));
+ const answersDescription=isPaymentEntry(draft?.entity)&&draft?.waiting==='description'&&!newRegistration;
+ const originalFields=labeled(text);
+ const fieldReply=!/[;\n]/.test(text.trim())&&Object.keys(originalFields).length===1;
+ const entity=answersDescription||draft&&(fieldReply||explicit&&!newRegistration&&isPaymentEntry(draft.entity))
+  ?draft!.entity:entityOf(explicit?.details??text)??draft?.entity;
+ if(!entity)return null;
+ const descriptionAnswer=answersDescription?clean(text).replace(/[.!?]+$/u,''):'';
+ const keepDescription=/^(?:sim|confirmo|confirmar|pode manter|pode usar|esta certo|isso|isso mesmo|ok)$/.test(descriptionAnswer);
+ const rejectDescription=/^(?:nao|trocar|alterar|outro nome)$/.test(descriptionAnswer);
+ const supplied=isPaymentEntry(entity)
+  ?explicit??(!answersDescription?inlinePaymentDescription(text):undefined)??(answersDescription&&!fieldReply&&!keepDescription&&!rejectDescription?descriptionParts(text):undefined)
+  :undefined;
+ if(supplied)text=supplied.details;
+ else if(keepDescription||rejectDescription)text='';
  const fields=labeled(text);
- const descriptionReply=(draft?.entity==='expense'||draft?.entity==='income')&&descriptionPrefix.test(text.trim());
  const fieldOnly=!/[;\n]/.test(text.trim())&&Object.keys(fields).length===1;
- const entity=(fieldOnly||descriptionReply?undefined:entityOf(text))??draft?.entity;if(!entity)return null;
- if(descriptionReply||((entity==='expense'||entity==='income')&&fieldOnly&&(fields.description||fields.name))){
-  const {description,details}=descriptionParts(fields.description||fields.name||text);
-  delete fields.name;
-  if(description)fields.description=description;
-  else delete fields.description;
-  text=details;
- }else if(fieldOnly&&fields.name)text='';
- if(/(?:^|[\s:])[-−]\s*\d/.test(text))return reply('Informe um valor positivo para o cadastro. Use Entradas para dinheiro recebido.',{unanswered:true});
- const continuing=draft?.entity===entity&&!/\b(nov[oa]|outr[oa]|registr\w*|cadastr\w*|adicion\w*|anot\w*|lanc\w*|inclu\w*)\b/.test(clean(text));
+ if(supplied?.description)fields.description=supplied.description;
+ if(fieldOnly&&fields.name&&!isPaymentEntry(entity))text='';
+ const continuing=draft?.entity===entity&&!newRegistration;
  const f={...(continuing?draft!.fields:{}),...fields},waiting=continuing?draft?.waiting:undefined;
+ if(rejectDescription)delete f.description;
+ if(/(?:^|[\s:])[-−]\s*\d/.test(text))return reply('Informe um valor positivo para o cadastro. Use Entradas para dinheiro recebido.',{unanswered:true});
  if(waiting&&Object.keys(fields).length===0){
   const scalar=text.trim();
-  if(waiting==='description'){
-   const {description,details}=descriptionParts(scalar);
-   if(description){f.description=description;text=details;}
-  }else if(waiting==='name')f.name=scalar;
+  if(waiting==='name')f.name=scalar;
   if(['amount','limit','target','installmentCount','day','lastFour','share'].includes(waiting)&&/^\d+(?:[.,]\d+)?%?$/.test(scalar))f[waiting]=scalar.replace('%','').replace(/^(\d+)\.(\d{1,2})$/,'$1,$2');
   if(waiting==='amountBasis'&&/\b(total|compra inteira|valor da compra)\b/.test(clean(text)))f.amountBasis='total';
   if(waiting==='amountBasis'&&/\b(mensal|cada parcela|por parcela|parcela)\b/.test(clean(text)))f.amountBasis='monthly';
  }
  const n=clean(text);
  const ask=(key:string,question:string)=>reply(question,{draft:{entity,fields:f,waiting:key}});
- const date=dateIn(text,today),currency=currencyIn(text),amount=amountIn(text);
+ const date=dateIn(text,today),currency=currencyIn(text),amount=amountIn(text)||amountIn(fields.amount??'');
  if(date==='invalid')return ask('date','Essa data não é válida. Informe DD/MM/AAAA.');
  if(date)f[entity==='goal'?'deadline':'date']=date;
  if(currency)f.currency=currency;
@@ -240,19 +275,25 @@ function create(p:Profile,text:string,today:string,draft?:LocalDraft):LocalReply
   if(types.length===1)f.type=types[0];
   if(waiting==='type'){const type=p.types.find(x=>normalize(x)===normalize(text));if(type)f.type=type;}
  }
- if(!f.description&&['expense','income'].includes(entity)){
+ if(!f.description&&!supplied&&!fieldReply&&!continuing&&isPaymentEntry(entity)){
   const m=text.match(/(?:descri[cç][aã]o\s*[:=]\s*|(?:em|com|para)\s+)([^;\n]+)/i);
   if(m)f.description=m[1].split(/\s+(?:no cart[aã]o|na conta|pelo cart[aã]o|dia\s+\d|em\s+\d{1,2}\/|hoje\b|ontem\b|amanh[aã]\b|categoria\b|tipo\b)/i)[0].trim();
   else {const before=text.split(/\d|€|R\$/i)[0].replace(/^.*?\b(?:gasto recorrente|despesa|gastei|comprei|recebi|registrar|registre|cadastrar|cadastre|adicionar|adicione|anotar|anote|lancar|lance)\s*/i,'').replace(/^(?:uma? |nova? )+/i,'').trim();if(before.length>2&&!/^(?:salario|entrada|recebimento|gasto|despesa|compra|nova despesa|(?:despesa |gasto |compra )?(?:recorrente|fix[oa]|parcelad[oa]))$/i.test(before))f.description=before;}
-  if(f.description)f.description=descriptionParts(f.description).description;
+  if(f.description){
+   f.description=descriptionParts(f.description).description;
+   const inferred=clean(f.description);
+   const generic=/^(?:(?:um|uma|novo|nova)\s+)*(?:despesa|compra|gasto|entrada|recebimento)(?:\s+(?:mensal|fix[oa]|recorrente|parcelad[oa]|avuls[oa]))*$/;
+   if(generic.test(inferred)||/^(?:(?:nov[oa]|outr[oa])\s+)?(?:gasto|despesa|compra)\s+(?:fix[oa]|mensal|parcelad[oa]|avuls[oa])\b/.test(inferred)||
+      /^(?:e|de|mensal|no|na|pelo|pela|cartao|conta)(?:\s+(?:cartao|conta|bancaria))?$/.test(inferred))delete f.description;
+  }
   if(!f.description&&/salario/.test(n))f.description='Salário';
  }
  if(!f.name&&['card','account','person','goal'].includes(entity)){
   const m=text.match(/(?:nome\s*[:=]|chamad[oa]|(?:cart[aã]o|conta(?: banc[aá]ria)?|pessoa|objetivo|meta)\s*(?:de|do|da)?\s+)([^;\n]+)/i);
   if(m)f.name=m[1].split(/\s+(?:final|iban|em|com|limite|vence|vencimento|de cr[eé]dito|cr[eé]dito|d[eé]bito|prazo|meta|valor|eur|brl|usd)\b|\d/iu)[0].trim();
  }
- if(['expense','income'].includes(entity)){
-  if(!f.description)return ask('description','Qual é a descrição do lançamento?');
+ if(isPaymentEntry(entity)){
+  if(f.description?.length>250)delete f.description;
   if(!f.amount)return ask('amount','Qual é o valor? Ex.: 95,00 euros.');
   if(!f.date)return ask('date','Qual é a data do primeiro pagamento? Informe DD/MM/AAAA ou hoje.');
   if(!f.cardId&&!f.accountId)return ask('accountId',entity==='income'?'Em qual conta cadastrada o dinheiro entra? Informe banco e final.':'Qual cartão ou conta paga? Informe banco e final.');
@@ -273,35 +314,48 @@ function create(p:Profile,text:string,today:string,draft?:LocalDraft):LocalReply
  if(entity==='goal'&&!f.deadline)return ask('deadline','Qual é o prazo? Informe DD/MM/AAAA.');
  if(entity==='saving'&&!f.amount)return ask('amount','Quanto deseja registrar como guardado?');
  if(entity==='saving'&&!f.date)return ask('date','Em qual data guardou o dinheiro?');
- const prepared=prepareAssistant(p,entity,{...f,installmentCount:f.installmentCount?Number(f.installmentCount):undefined});
- if(prepared?.issues.length)return reply('Ainda preciso conferir: '+prepared.issues.join(' '),{draft:{entity,fields:f,waiting:waiting??'description'}});
+ // Validate the payment details before asking for the final description.
+ const prepared=prepareAssistant(p,entity,{
+  ...f,...(isPaymentEntry(entity)&&!f.description?{description:'Prévia'}:{}),
+  installmentCount:f.installmentCount?Number(f.installmentCount):undefined,
+ });
+ if(prepared?.issues.length)return reply('Ainda preciso conferir: '+prepared.issues.join(' '),{draft:{entity,fields:f,waiting:waiting??(isPaymentEntry(entity)?'amount':'description')}});
+ if(isPaymentEntry(entity)){
+  if(!f.description)return ask('description',supplied&&supplied.description.length>250?'Use até 250 caracteres na descrição. Os outros dados foram mantidos.':askDescription);
+  if(!answersDescription||!keepDescription&&!supplied?.description){
+   return ask('description','Confirma “'+f.description+'” como descrição? Responda “Sim” ou envie o nome que deseja usar.');
+  }
+ }
  const proposalFields=Object.fromEntries(Object.entries(f).filter(([key])=>CREATE_FIELDS[entity].includes(key)));
  if(entity!=='expense'){delete proposalFields.amountBasis;delete proposalFields.installmentCount;delete proposalFields.mode;if(entity==='income')proposalFields.mode=f.mode==='Fixa'?'Fixa':'Avulsa';}
  if(entity==='expense'){delete proposalFields.name;delete proposalFields.lastFour;delete proposalFields.day;delete proposalFields.cardKind;}
- return reply('Preparei o cadastro localmente, sem usar IA externa. Confira os dados e clique em Confirmar e salvar.',{commands:[command(entity,proposalFields)]});
+ return reply('Preparei o cadastro localmente, sem usar IA externa. Confira os dados e clique em Confirmar e salvar.',{commands:[command(entity,proposalFields)],...(isPaymentEntry(entity)?{proposalDraft:{entity,fields:f,waiting:'description'}}:{})});
 }
 /** Deterministic grammar, not a language model. Unknown or ambiguous requests never fall through to an API. */
-export function localAssistant(p:Profile,text:string,today:string,rawDraft?:unknown):LocalReply {
+export function localAssistant(p:Profile,text:string,today:string,rawDraft?:unknown,rawProposalDraft?:unknown):LocalReply {
  if(text.length>5000||!isoDate(today))return reply('Use uma mensagem de até 5.000 caracteres e uma data válida.',{unanswered:true});
- const n=clean(text),draft=validLocalDraft(rawDraft);
+ const n=clean(text),draft=validLocalDraft(rawDraft)??(explicitDescription(text)?validLocalDraft(rawProposalDraft):undefined);
  if(/^(cancelar|cancela|esqueca|esquece|nova conversa|recomecar)[.! ]*$/.test(n))return reply('Rascunho cancelado. O que deseja fazer agora?');
  const result=localRequest(p,text,today,n,draft);
  return draft&&!result.commands&&!result.draft?{...result,draft}:result;
 }
 
 function localRequest(p:Profile,text:string,today:string,n:string,draft?:LocalDraft):LocalReply {
- const fields=labeled(text);
- if(!/[;\n]/.test(text.trim())&&(
-  Object.keys(fields).length===1&&(fields.description||fields.name)||
-  (draft?.entity==='expense'||draft?.entity==='income')&&descriptionPrefix.test(text.trim())
- )){
+ const explicit=explicitDescription(text);
+ if(explicit&&(!entityOf(explicit.details)||isPaymentEntry(draft?.entity))){
   return draft?create(p,text,today,draft)!:reply('Entendi o campo. Inicie o cadastro informando o que deseja registrar, por exemplo “Registrar despesa”, e depois envie a descrição.');
  }
+ const fields=labeled(text);
+ if(!/[;\n]/.test(text.trim())&&Object.keys(fields).length===1&&fields.name&&draft)return create(p,text,today,draft)!;
  if(/\b(backup|copia de seguranca)\b/.test(n)&&!/\b(restaur|import|apag|exclu)/.test(n))return reply('Posso gerar uma cópia JSON. Clique em Baixar backup JSON.',{backup:true});
  const faq=answerFAQ(text);if(faq)return reply(faq.id==='capabilities'?'No modo local posso consultar totais e preparar novos cadastros de despesas, entradas, cartões, contas, pessoas, objetivos e poupança. Peço os dados faltantes e você revisa antes de salvar. Não edito nem excluo registros existentes por conversa. Não uso API externa.':faq.answer);
  if(/^(oi|ola|bom dia|boa tarde|boa noite|e ai|ajuda)[!. ]*$/.test(n))return reply('Olá! Posso consultar totais, cadastrar despesas, entradas, cartões, contas e objetivos sem API. Ex.: “Quanto gastei neste mês?” ou “Gastei 95 euros em Crossfit hoje na conta BBVA final 1234, tipo Saúde”.');
  if(/\b(apag\w*|exclu\w*|delet\w*|limpar|alter\w*|edit\w*|corrig\w*|marcar|confirmar pagamento|esta pago|ja paguei)\b/.test(n))return reply('Para essa alteração, abra o registro na seção correspondente. O modo local ainda não edita, exclui ou confirma pagamentos por conversa.',{unanswered:true});
  if(/\b(?:e tambem|alem disso)\b/.test(n)||/\n.*\b(?:registre|cadastre|adicione|crie)\b/.test(n))return reply('No modo local, envie um cadastro ou consulta por vez.',{unanswered:true});
+ if(draft?.waiting==='description'&&isPaymentEntry(draft.entity)&&!freshRegistration.test(n)){
+  const read=query(p,text,today);if(read)return read;
+  return create(p,text,today,draft)!;
+ }
  if(/\b(registr\w*|cadastr\w*|adicion\w*|anot\w*|lanc\w*|inclu\w*|gasto recorrente|nova despesa)\b/.test(n)){const creation=create(p,text,today,draft);if(creation)return creation;}
  const read=query(p,text,today);if(read)return read;
  const result=create(p,text,today,draft);if(result)return result;

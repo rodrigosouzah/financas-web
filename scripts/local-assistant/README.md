@@ -13,3 +13,5 @@ python3 scripts/local-assistant/mac-bridge.py
 ```
 
 Mantenha esse processo em execução. O navegador pode solicitar acesso à rede local. Se o navegador bloquear HTTPS→loopback, o relato continua no painel; não desative proteções do navegador. O código de ponte é específico do chat configurado e não é instalado nos Macs dos usuários.
+
+The owner button opens a Mac handoff page in a new tab. It loads from loopback as a top-level page and submits the two-minute ticket back to the same loopback origin. The fragment holding the ticket is cleared before submission. The result page distinguishes Codex queue acceptance from failed or expired delivery.

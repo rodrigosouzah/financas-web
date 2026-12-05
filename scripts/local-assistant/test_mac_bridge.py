@@ -1,5 +1,7 @@
 import importlib.util
 import json
+from http.client import HTTPConnection
+from threading import Thread
 from pathlib import Path
 import unittest
 from unittest.mock import patch, Mock
@@ -48,6 +50,44 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(handler.allowed())
         handler.headers = {'Host': 'evil.example', 'Origin': bridge.SITE}
         self.assertFalse(handler.allowed())
+
+    def test_browser_handoff_page_and_same_origin_form(self):
+        server = bridge.ThreadingHTTPServer(('127.0.0.1', 0), bridge.Handler)
+        with patch.object(bridge, 'PORT', server.server_port), patch.object(
+            bridge, 'dispatch', return_value=(200, {'ok': True})
+        ) as dispatch:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            connection = HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+            try:
+                connection.request('GET', '/handoff')
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                page = response.read().decode()
+                import re
+                nonce = re.search(r'<script nonce="([^"]+)">', page).group(1)
+                self.assertIn(f"'nonce-{nonce}'", response.getheader('Content-Security-Policy'))
+                self.assertIn('history.replaceState', page)
+                body = 'ticket=' + 'a' * 72
+                headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+                connection.request('POST', '/handoff', body, {**headers, 'Origin': bridge.SITE})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 403)
+                response.read()
+                dispatch.assert_not_called()
+                origin = f'http://127.0.0.1:{server.server_port}'
+                connection.request('POST', '/handoff', body, {**headers, 'Origin': origin})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                page = response.read().decode()
+                self.assertIn('Pedido na fila do Codex', page)
+                self.assertNotIn('a' * 72, page)
+                dispatch.assert_called_once_with('a' * 72)
+            finally:
+                connection.close()
+                server.shutdown()
+                server.server_close()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -402,3 +402,5 @@
  .vr-chat-icon, .vr-chat-send { width: 44px; height: 44px; }
  .vr-chat-footer { gap: 4px 10px; }
 }
+
+.vr-chat-confirm-buttons { margin-bottom: 8px; }
