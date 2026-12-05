@@ -72,3 +72,24 @@ test('labelled description follow-ups preserve the pending expense through an un
  assert.equal(tooLate.commands,undefined);
  assert.equal(localAssistant(p,'cancelar',date,start.draft).draft,undefined);
 });
+
+test('a descriptive reply with other expense details produces a clean title and separate proposal fields',()=>{
+ const p=fixture();
+ const draft=localAssistant(p,'Registrar despesa recorrente',date).draft;
+ assert.equal(draft?.waiting,'description');
+ const suffix=', 17 euros por mes e primeiro pagamento 02/12/2026 conta Banco Conta Exemplo 0003';
+ for(const prefix of ['nome de ','nome é ','descrição é ','Descrição: ','']){
+  const reply=localAssistant(p,prefix+'Atividade Exemplo'+suffix,date,draft);
+  assert.equal(reply.draft?.waiting,'type',reply.reply);
+  const completed=localAssistant(p,'Saúde',date,reply.draft);
+  const {next}=previewPlan(p,completed.commands,1,crypto.randomUUID(),date);
+  const values=next.entries.at(-1)?.values;
+  assert.equal(values?.description,'Atividade Exemplo');
+  assert.equal(values?.amount,'17');
+  assert.equal(values?.date,'2026-12-02');
+  assert.equal(values?.accountId,'a');
+  assert.equal(values?.mode,'Fixa');
+ }
+ const plain=localAssistant(p,'Atividade 24 Horas',date,draft);
+ assert.equal(plain.draft?.fields.description,'Atividade 24 Horas');
+});

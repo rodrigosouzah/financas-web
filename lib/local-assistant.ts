@@ -141,6 +141,18 @@ function labeled(text:string){
  }
  return fields;
 }
+const descriptionPrefix=/^(?:(?:o|a)\s+)?(?:nome|descri[cç][aã]o)\s*(?:[:=]\s*|\s+(?:[ée]|de)\s+)|^chamad[oa]\s+/iu;
+const descriptionDetails=/(?<![\p{L}\d])(?:\d+(?:[.,]\d+)*\s*(?:€|(?:euros?|reais|real|d[óo]lar(?:es)?|EUR|BRL|USD)\b)|(?:€|R\$|US\$|(?:EUR|BRL|USD)\b)\s*\d+|\d{1,2}\/\d{1,2}\/\d{4}\b|\d{4}-\d{2}-\d{2}\b|(?:primeir[oa]\s+(?:pagamento|parcela)|(?:na|pela|no|pelo)\s+(?:conta|cart[aã]o)|(?:categoria|tipo)\s*[:=]|(?:conta|cart[aã]o)\s+(?=[^;\n]*\b\d{4}\b)|hoje\b|ontem\b|amanh[aã]\b))/iu;
+
+function descriptionParts(text:string){
+ const name=text.trim().replace(descriptionPrefix,'');
+ const boundary=name.search(descriptionDetails);
+ if(boundary<0)return {description:name,details:''};
+ return {
+  description:name.slice(0,boundary).replace(/[\s,;:–-]+$/u,'').replace(/\s+(?:e|em|no|na|de|dia)$/iu,'').trim(),
+  details:name.slice(boundary)
+ };
+}
 function entityOf(text:string):AssistantAction|undefined {
  const n=clean(text),create=/\b(adicion\w*|cadastr\w*|registr\w*|lanc\w*|inclu\w*|anot\w*|cri\w*|nov[oa]|compr[aeiou]\w*|gastei|paguei|recebi|guardei|deposit\w*|economizei|reservei|gasto recorrente|despesa)\b/.test(n);
  if(!create)return;
@@ -157,20 +169,30 @@ function entityOf(text:string):AssistantAction|undefined {
 }
 function create(p:Profile,text:string,today:string,draft?:LocalDraft):LocalReply|null {
  const fields=labeled(text);
+ const descriptionReply=(draft?.entity==='expense'||draft?.entity==='income')&&descriptionPrefix.test(text.trim());
  const fieldOnly=!/[;\n]/.test(text.trim())&&Object.keys(fields).length===1;
- const entity=(fieldOnly?undefined:entityOf(text))??draft?.entity;if(!entity)return null;
- // Treat a labelled description/name as data, even if it mentions a number or bank.
- if(fieldOnly&&(fields.description||fields.name))text='';
+ const entity=(fieldOnly||descriptionReply?undefined:entityOf(text))??draft?.entity;if(!entity)return null;
+ if(descriptionReply||((entity==='expense'||entity==='income')&&fieldOnly&&(fields.description||fields.name))){
+  const {description,details}=descriptionParts(fields.description||fields.name||text);
+  delete fields.name;
+  if(description)fields.description=description;
+  else delete fields.description;
+  text=details;
+ }else if(fieldOnly&&fields.name)text='';
  if(/(?:^|[\s:])[-−]\s*\d/.test(text))return reply('Informe um valor positivo para o cadastro. Use Entradas para dinheiro recebido.',{unanswered:true});
  const continuing=draft?.entity===entity&&!/\b(nov[oa]|outr[oa]|registr\w*|cadastr\w*|adicion\w*|anot\w*|lanc\w*|inclu\w*)\b/.test(clean(text));
- const f={...(continuing?draft!.fields:{}),...fields},n=clean(text),waiting=continuing?draft?.waiting:undefined;
+ const f={...(continuing?draft!.fields:{}),...fields},waiting=continuing?draft?.waiting:undefined;
  if(waiting&&Object.keys(fields).length===0){
   const scalar=text.trim();
-  if(['description','name'].includes(waiting))f[waiting]=scalar;
+  if(waiting==='description'){
+   const {description,details}=descriptionParts(scalar);
+   if(description){f.description=description;text=details;}
+  }else if(waiting==='name')f.name=scalar;
   if(['amount','limit','target','installmentCount','day','lastFour','share'].includes(waiting)&&/^\d+(?:[.,]\d+)?%?$/.test(scalar))f[waiting]=scalar.replace('%','').replace(/^(\d+)\.(\d{1,2})$/,'$1,$2');
-  if(waiting==='amountBasis'&&/\b(total|compra inteira|valor da compra)\b/.test(n))f.amountBasis='total';
-  if(waiting==='amountBasis'&&/\b(mensal|cada parcela|por parcela|parcela)\b/.test(n))f.amountBasis='monthly';
+  if(waiting==='amountBasis'&&/\b(total|compra inteira|valor da compra)\b/.test(clean(text)))f.amountBasis='total';
+  if(waiting==='amountBasis'&&/\b(mensal|cada parcela|por parcela|parcela)\b/.test(clean(text)))f.amountBasis='monthly';
  }
+ const n=clean(text);
  const ask=(key:string,question:string)=>reply(question,{draft:{entity,fields:f,waiting:key}});
  const date=dateIn(text,today),currency=currencyIn(text),amount=amountIn(text);
  if(date==='invalid')return ask('date','Essa data não é válida. Informe DD/MM/AAAA.');
@@ -179,7 +201,7 @@ function create(p:Profile,text:string,today:string,draft?:LocalDraft):LocalReply
  if(f.currency)f.currency=currencyIn(f.currency)||f.currency;
  if(amount)f[entity==='card'?'limit':entity==='goal'?'target':'amount']=amount;
  if(/\b(parcelad[oa]|parcelas|vezes|\d+\s*x)\b/.test(n)&&entity==='expense')f.mode='Parcelada';
- else if(/\b(recorrente|fix[oa]|mensal|mensalmente|todo mes|todos os meses)\b/.test(n))f.mode='Fixa';
+ else if(/\b(recorrente|fix[oa]|mensal|mensalmente|por mes|a cada mes|todo mes|todos os meses)\b/.test(n))f.mode='Fixa';
  else if(!f.mode)f.mode='Avulsa';
  const count=n.match(/\b(?:em\s+)?(\d{1,3})\s*(?:parcelas|vezes|x)\b/);if(count)f.installmentCount=count[1];
  if(/\b(valor total|total da compra|total de|compra inteira)\b/.test(n))f.amountBasis='total';
@@ -221,7 +243,8 @@ function create(p:Profile,text:string,today:string,draft?:LocalDraft):LocalReply
  if(!f.description&&['expense','income'].includes(entity)){
   const m=text.match(/(?:descri[cç][aã]o\s*[:=]\s*|(?:em|com|para)\s+)([^;\n]+)/i);
   if(m)f.description=m[1].split(/\s+(?:no cart[aã]o|na conta|pelo cart[aã]o|dia\s+\d|em\s+\d{1,2}\/|hoje\b|ontem\b|amanh[aã]\b|categoria\b|tipo\b)/i)[0].trim();
-  else {const before=text.split(/\d|€|R\$/i)[0].replace(/^.*?\b(?:gasto recorrente|despesa|gastei|comprei|recebi|registrar|registre|cadastrar|cadastre|adicionar|adicione|anotar|anote|lancar|lance)\s*/i,'').replace(/^(?:uma? |nova? )+/i,'').trim();if(before.length>2&&!/^(?:salario|entrada|recebimento|gasto|despesa|compra|nova despesa)$/i.test(before))f.description=before;}
+  else {const before=text.split(/\d|€|R\$/i)[0].replace(/^.*?\b(?:gasto recorrente|despesa|gastei|comprei|recebi|registrar|registre|cadastrar|cadastre|adicionar|adicione|anotar|anote|lancar|lance)\s*/i,'').replace(/^(?:uma? |nova? )+/i,'').trim();if(before.length>2&&!/^(?:salario|entrada|recebimento|gasto|despesa|compra|nova despesa|(?:despesa |gasto |compra )?(?:recorrente|fix[oa]|parcelad[oa]))$/i.test(before))f.description=before;}
+  if(f.description)f.description=descriptionParts(f.description).description;
   if(!f.description&&/salario/.test(n))f.description='Salário';
  }
  if(!f.name&&['card','account','person','goal'].includes(entity)){
@@ -268,7 +291,10 @@ export function localAssistant(p:Profile,text:string,today:string,rawDraft?:unkn
 
 function localRequest(p:Profile,text:string,today:string,n:string,draft?:LocalDraft):LocalReply {
  const fields=labeled(text);
- if(!/[;\n]/.test(text.trim())&&Object.keys(fields).length===1&&(fields.description||fields.name)){
+ if(!/[;\n]/.test(text.trim())&&(
+  Object.keys(fields).length===1&&(fields.description||fields.name)||
+  (draft?.entity==='expense'||draft?.entity==='income')&&descriptionPrefix.test(text.trim())
+ )){
   return draft?create(p,text,today,draft)!:reply('Entendi o campo. Inicie o cadastro informando o que deseja registrar, por exemplo “Registrar despesa”, e depois envie a descrição.');
  }
  if(/\b(backup|copia de seguranca)\b/.test(n)&&!/\b(restaur|import|apag|exclu)/.test(n))return reply('Posso gerar uma cópia JSON. Clique em Baixar backup JSON.',{backup:true});
