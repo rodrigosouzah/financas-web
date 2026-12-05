@@ -449,16 +449,6 @@
 .shared-receivables-people .money { font-size:11px; }
 .shared-receivables-details .statement { overflow:visible; min-height:0; flex:none; }
 
-.account-statement { display:grid; gap:12px; }
-.account-statement-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:start; gap:12px; }
-.account-statement-header h2, .account-statement-header p, .account-statement .table-note { margin:0; }
-.account-statement-header p, .account-statement td small { color:var(--secondary); }
-.account-statement-total { display:grid; gap:4px; justify-items:end; }
-.account-statement table { width:100%; min-width:540px; border-collapse:collapse; font-size:12px; }
-.account-statement th, .account-statement td { padding:9px 10px; text-align:left; border-bottom:1px solid var(--line); }
-.account-statement :is(th,td):last-child { text-align:right; white-space:nowrap; }
-.account-statement td small { display:block; margin-top:3px; }
-.account-statement tfoot th { text-align:left; }
 
 .payment-shares { display:flex; flex-direction:column; gap:3px; color:var(--green); font-size:11px; line-height:1.35; min-width:0; }
 .payment-shares>span { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px; min-width:0; }
@@ -468,7 +458,7 @@
 .calendar-month-shares { flex-shrink:0; align-self:flex-end; max-height:72px; overflow:auto; }
 .bank-card>.payment-shares { margin:-7px 0 12px; }
 .statement-amount { display:flex; flex-direction:column; align-items:flex-end; min-width:0; }
-.statement-amount .payment-shares>span,.bill-agenda-row .payment-shares>span,.account-statement td .payment-shares>span { justify-content:flex-end; }
+.statement-amount .payment-shares>span,.bill-agenda-row .payment-shares>span { justify-content:flex-end; }
 
 .crypto-portfolio{display:grid;gap:12px}
 .crypto-portfolio .page-heading{margin-bottom:4px}
