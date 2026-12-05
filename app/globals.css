@@ -225,6 +225,9 @@
 .shared-occurrence{background:var(--canvas);padding:8px;margin-top:8px;border-radius:6px}
 .shared-paid{display:inline-flex;align-items:center;gap:4px}
 .shared-summary{margin:0 0 12px}
+.shared-summary.collapsed{justify-content:flex-end;margin-bottom:4px}
+.shared-summary-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.shared-summary-actions .text-button{min-height:44px}
 .calendar-upcoming.bill-agenda {
  flex:0 1 124px;
  height:auto;
