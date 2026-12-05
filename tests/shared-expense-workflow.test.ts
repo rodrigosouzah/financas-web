@@ -71,10 +71,23 @@ test('approved connection receives expenses, edits and row deletion without an a
   assert.equal(accountMonthFlow(bankProfile,receiving,sender.bills).refunds,0);
   const explicitlyRouted={...bankProfile,people:[{id:'p',name:'Guest',active:true,reimbursementAccounts:{EUR:receiving.id}}]};
   assert.equal(accountMonthFlow(explicitlyRouted,debit,sender.bills).refunds,0);
-  assert.equal(accountMonthFlow(explicitlyRouted,receiving,sender.bills).refunds,600);
+  const routedRefund=accountMonthFlow(explicitlyRouted,receiving,sender.bills);
+  assert.equal(routedRefund.refunds,600);
+  assert.equal(routedRefund.openDebits,0);
+  assert.equal(routedRefund.pendingRefunds,600);
+  assert.deepEqual(routedRefund.refundShares.map(row=>[row.name,row.amount,row.color]),[['Guest',600,'#1847A8']]);
+  assert.deepEqual(accountMonthFlow(explicitlyRouted,debit,sender.bills).refundShares,[]);
+  const additionalBill={...sender.bills[0],id:'example-second-share',lines:[
+   {...sender.bills[0].lines[0],share:400},
+  ]};
+  const combined=accountMonthFlow(explicitlyRouted,receiving,[...sender.bills,additionalBill]);
+  assert.equal(combined.pendingRefunds,1000);
+  assert.deepEqual(combined.refundShares.map(row=>row.amount),[1000]);
   const earlyTransfer=sender.bills.map(bill=>({...bill,lines:bill.lines.map((line,index)=>index?line:{...line,transferDate:'2026-11-30'})}));
-  assert.equal(accountMonthFlow({...bankProfile,month:'2026-11'},debit,earlyTransfer).refunds,600);
-  assert.equal(accountMonthFlow(bankProfile,debit,earlyTransfer).refunds,0);
+  const earlyRefund=accountMonthFlow({...bankProfile,month:'2026-11'},debit,earlyTransfer);
+  assert.equal(earlyRefund.refunds,600);
+  assert.equal(earlyRefund.refundShares[0].amount,earlyRefund.pendingRefunds);
+  assert.deepEqual(accountMonthFlow(bankProfile,debit,earlyTransfer).refundShares,[]);
   assert.equal(paymentShares(senderProfile,earlyTransfer,chargesForBill)[0].amount,600);
   const local={
    ...p,people:[{id:'local',name:'Guest',active:true},{id:'other',name:'Example payer',active:true}],
@@ -129,7 +142,10 @@ test('approved connection receives expenses, edits and row deletion without an a
   assert.equal(afterReceipt.received.EUR,800);
   assert.equal(afterReceipt.total.EUR,800);
   const booked=await readShared(db,a);
-  assert.equal(accountMonthFlow(bankProfile,debit,booked.bills).received,800);
+  const confirmedRefund=accountMonthFlow(bankProfile,debit,booked.bills);
+  assert.equal(confirmedRefund.received,800);
+  assert.equal(confirmedRefund.pendingRefunds,0);
+  assert.deepEqual(confirmedRefund.refundShares,[]);
   assert.deepEqual(afterReceipt.statement.map(line=>[line.amount,line.confirmed]),[[800,true]]);
   const remove={action:'deleteExpense',profileId:p.id,entryId:'one'};
   await assert.rejects(()=>writeShared(db,b,remove));
