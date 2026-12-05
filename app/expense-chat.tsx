@@ -1,38 +1,236 @@
 'use client';
-import type {MascotAction} from '../lib/mascot-motion';
-import {friendlyReply} from '../lib/mascot-voice';
-import {type ManagementDraft,managementTotals} from '../lib/assistant-management';
-import {type validateStatementTable} from '../lib/statement-image';
-import {isPastedTable} from '../lib/assistant-queries';
+import {sendReportToMac} from './assistant-reports';
+import type {LocalDraft} from '../lib/local-assistant';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {Check,ClipboardCheck,Plus,RotateCcw,Send} from 'lucide-react';
+import {VERSION,displayDate,today,type Profile,type Workspace} from '../lib/finance';
 import {download} from '../lib/browser-storage';
-import {useEffect,useRef,useState} from 'react';
-import {Plus,ImagePlus,Send,MessageCircle,RotateCcw,ClipboardCheck} from 'lucide-react';
-import {type Profile,today,money,CURRENCIES} from '../lib/finance';
-import {ACTION_TITLES,type AssistantDraft} from '../lib/assistant';
-import {answerFAQ,ASSISTANT_FAQ,SUPERUSER_HELP} from '../lib/assistant-faq';
-import {LiveMascot} from './mascot';
-import {DEFAULT_MASCOT,expenseQuip} from '../lib/mascot';
+import {isPastedTable} from '../lib/assistant-queries';
+import type {validateStatementTable} from '../lib/statement-image';
+import type {PlanReceipt} from '../lib/assistant-receipt';
+import type {PlanItem,ReviewedPlan} from '../lib/assistant-plan';
 import type {ChatMessage} from '../lib/expense-chat';
-export function AssistantChat({profile,owner,onReview,compact=false,onReaction,mascotStage=1,superuser=false,onManage,onTable,onFile}:{compact?:boolean;onReaction?:(action:MascotAction,phrase?:string)=>void;mascotStage?:number;profile:Profile;owner:string;superuser?:boolean;onTable:(text:string)=>void;onFile:(file:File)=>Promise<void>;onManage:(draft:ManagementDraft,confirmation:string)=>Promise<any>;onReview:(draft:AssistantDraft)=>void}){
- const [messages,setMessages]=useState<ChatMessage[]>([]),[input,setInput]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[draft,setDraft]=useState<AssistantDraft|null>(null),[faqReplies,setFaqReplies]=useState<number[]>([]);
- const [management,setManagement]=useState<ManagementDraft|null>(null),[confirmation,setConfirmation]=useState(''),[applied,setApplied]=useState(false),[totals,setTotals]=useState<ReturnType<typeof managementTotals>|null>(null);
- const [image,setImage]=useState<string|null>(null),[imageName,setImageName]=useState(''),[statement,setStatement]=useState<ReturnType<typeof validateStatementTable>|null>(null),[dragging,setDragging]=useState(false);const attachment=useRef<HTMLInputElement>(null);
- async function attach(file:File){if(!superuser||busy)return;setError('');if(file.type.startsWith('image/')){if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>4*1024*1024){setError('Use PNG, JPEG ou WebP de até 4 MB.');return;}const reader=new FileReader();reader.onload=()=>{setImage(String(reader.result));setImageName(file.name);setStatement(null);};reader.onerror=()=>setError('Não foi possível ler a imagem.');reader.readAsDataURL(file);}else{if(!/\.(xlsx|csv|tsv)$/i.test(file.name)){setError('Use Excel .xlsx, CSV, TSV ou imagem PNG/JPEG/WebP.');return;}await onFile(file);}}
- useEffect(()=>{if(!superuser){setManagement(null);setImage(null);setImageName('');setStatement(null);}},[superuser]);
- const table=superuser&&!image&&isPastedTable(input);
- const list=useRef<HTMLDivElement>(null),controller=useRef<AbortController|null>(null);
- useEffect(()=>()=>controller.current?.abort(),[]);
- useEffect(()=>{list.current?.scrollTo({top:list.current.scrollHeight,behavior:'smooth'});},[messages,busy]);
- async function send(e:React.FormEvent){e.preventDefault();if(busy||!input.trim()&&!image)return;if(table){onTable(input);return;}const next=[...messages,{role:'user' as const,content:input.trim()||(image?'Extraia as transações desta imagem para revisão.':'')}];setError('');setManagement(null);setDraft(null);setStatement(null);setApplied(false);setTotals(null);setConfirmation('');const help=!image&&answerFAQ(input.trim());if(help){onReaction?.('wave');setMessages([...next,{role:'assistant',content:friendlyReply(profile,superuser&&help.id==='capabilities'?SUPERUSER_HELP:help.answer)}]);setFaqReplies(old=>[...old,next.length]);setInput('');return;}setBusy(true);onReaction?.('scratch');controller.current=new AbortController();
-  try{const r=await fetch('/api/expense-chat',{method:'POST',headers:{'Content-Type':'application/json','X-Financas-Owner':owner},body:JSON.stringify({profileId:profile.id,today:today(),messages:next,...(image?{image}:{})}),signal:controller.current.signal});const result=await r.json() as {error?:string;reply:string;draft:AssistantDraft|null;source?:string;management?:ManagementDraft|null;table?:ReturnType<typeof validateStatementTable>};if(!r.ok)throw new Error(result.error||'Não foi possível conversar agora.');setMessages([...next,{role:'assistant',content:compact&&result.draft?.action==='expense'?expenseQuip(result.draft.fields.type??'',next.filter(m=>m.role==='user').length-1,(profile.mascot??DEFAULT_MASCOT).character,result.draft.fields.mode??'',(profile.mascot??DEFAULT_MASCOT).extraSassy)+'\n\n'+result.reply:result.reply}]);onReaction?.(result.draft?.action==='expense'?'no':result.draft?.action==='income'||result.draft?.action==='saving'?'celebrate':'look');setInput('');setDraft(result.draft);if(result.table){setStatement(result.table);setImage(null);setImageName('');}setManagement(result.management??null);if(['faq','calculation'].includes(result.source??''))setFaqReplies(old=>[...old,next.length]);}catch(e){if(e instanceof Error&&e.name!=='AbortError')setError(e.message);}finally{setBusy(false);}
+
+interface Reply {
+ reply:string; error?:string; review?:ReviewedPlan; receipt?:PlanReceipt; signature?:string;
+ draft?:LocalDraft;source?:string;unanswered?:boolean;backup?:boolean; table?:ReturnType<typeof validateStatementTable>;
+}
+const ENTITY_NAMES={expense:'Despesas',income:'Entradas',card:'Cartões',account:'Contas',person:'Compartilhadas',goal:'Poupança Objetiva',saving:'Poupança Objetiva',settings:'Início',type:'Despesas'};
+const VERBS={create:'Criar',update:'Alterar',delete:'Excluir',clear:'Apagar grupo',confirm:'Confirmar ocorrência',reopen:'Reabrir ocorrência'};
+const SAMPLES=[
+ {label:'Faturas deste mês',text:'Quais faturas tenho neste mês? Liste os cartões, valores e vencimentos.'},
+ {label:'Parcelas que faltam',text:'Quais parcelamentos ainda têm vencimentos pela frente?'},
+ {label:'Cadastrar por conversa',text:'Quero cadastrar uma despesa parcelada. Ajude-me a informar só o necessário.'}
+];
+
+export function AssistantChat({profile,owner,admin,superuser,flush,onManage,onOpen,onTable,onFile,onDraftState}:{
+ profile:Profile;owner:string;admin:boolean;superuser:boolean;flush:()=>Promise<unknown>;
+ onManage:(draft:unknown,confirmation:string)=>Promise<{backup?:Workspace;items?:PlanItem[]}>;
+ onOpen:(item:PlanItem)=>void;onTable:(text:string)=>void;onFile:(file:File)=>Promise<void>;
+ onDraftState:(protect:boolean)=>void;
+}) {
+ const [messages,setMessages]=useState<ChatMessage[]>([]);
+ const [input,setInput]=useState('');
+ const [localDraft,setLocalDraft]=useState<LocalDraft|undefined>();
+ const [useAI,setUseAI]=useState(false);
+ const [reportBusy,setReportBusy]=useState(false),[reportStatus,setReportStatus]=useState('');
+ const reportIds=useRef<Record<string,string>>({});
+ const [busy,setBusy]=useState<'thinking'|'saving'|null>(null);
+ const [error,setError]=useState('');
+ const [pending,setPending]=useState<Reply|null>(null);
+ const [applied,setApplied]=useState<PlanItem[]>([]);
+ const [confirmation,setConfirmation]=useState('');
+ const [image,setImage]=useState<{data:string;name:string}|null>(null);
+ const [dragging,setDragging]=useState(false);
+ const [discardChat,setDiscardChat]=useState(false);
+ const [sessionEnded,setSessionEnded]=useState(false);
+ const list=useRef<HTMLDivElement>(null), attachment=useRef<HTMLInputElement>(null), editor=useRef<HTMLTextAreaElement>(null);
+ const request=useRef<AbortController|null>(null), acting=useRef(false);
+ const table=!!input.trim()&&!image&&isPastedTable(input);
+ const review=pending?.review;
+ const confirmsPayment=review?.items.some(item=>item.operation==='confirm'&&item.changes.some(change=>change.after==='Pago'));
+ const confirmsReceipt=review?.items.some(item=>item.operation==='confirm'&&item.changes.some(change=>change.after==='Recebido'));
+ const currentDraft=!!(input.trim()||pending||image||busy||localDraft);
+ useEffect(()=>{onDraftState(currentDraft);},[currentDraft,onDraftState]);
+ useEffect(()=>()=>{request.current?.abort();},[]);
+ useEffect(()=>{list.current?.scrollTo({top:list.current.scrollHeight});},[messages,busy]);
+
+ async function attach(file:File) {
+  if(acting.current)return;
+  setError('');
+  if(pending?.review&& !file.type.startsWith('image/')) {
+   setError('Confirme ou descarte a proposta antes de abrir outro arquivo.');
+   return;
+  }
+  if(file.type.startsWith('image/')){
+   if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>4*1024*1024){
+    setError('Use PNG, JPEG ou WebP de até 4 MB.');
+    return;
+   }
+   const reader=new FileReader();
+   reader.onload=()=>setImage({data:String(reader.result),name:file.name});
+   reader.onerror=()=>setError('Não foi possível ler a imagem.');
+   reader.readAsDataURL(file);
+   return;
+  }
+  if(!/\.(xlsx|xlsm|csv|tsv)$/i.test(file.name)) {
+   setError('Use Excel, CSV, TSV ou imagem PNG, JPEG ou WebP.');
+   return;
+  }
+  await onFile(file);
  }
- function reset(){controller.current?.abort();setMessages([]);setInput('');setDraft(null);setManagement(null);setImage(null);setImageName('');setStatement(null);setApplied(false);setConfirmation('');setFaqReplies([]);setError('');}
- return <div className={"expense-chat "+(compact?"chat-compact":"")}><div className="chat-intro">{!compact&&((profile.mascot??DEFAULT_MASCOT).enabled?<span className="chat-mascot-portrait"><LiveMascot character={(profile.mascot??DEFAULT_MASCOT).character} stage={mascotStage} action={busy?'scratch':'idle'} animated={(profile.mascot??DEFAULT_MASCOT).animated} annoyed={draft?.action==='expense'}/></span>:<span className="widget-icon"><MessageCircle size={20}/></span>)}<p>{superuser?'Superusuário · cadastros, alterações, exclusões, backup e consultas.':'Diga o que quer cadastrar ou pergunte como usar o app.'}</p><button className="icon" title="Nova conversa" aria-label="Nova conversa" onClick={reset} disabled={busy}><RotateCcw size={17}/></button></div>
- <div className="chat-messages" ref={list} role="log" aria-live="polite" aria-label="Conversa com o Assistente VR">{!messages.length&&<p className="muted">{compact?friendlyReply(profile,'Me conta o que você quer organizar: uma despesa, uma entrada ou uma dúvida? Eu preparo e você confere antes de salvar.'):'Posso preparar despesas, entradas, cartões, contas, pessoas, objetivos e poupança. Você sempre revisa antes de salvar.'}</p>}{messages.map((m,i)=><div key={i} className={'chat-message '+m.role}><small>{m.role==='user'?'Você':faqReplies.includes(i)?'Resposta local · sem uso de IA':'Assistente VR'}</small><p>{m.content}</p></div>)}{busy&&<p className="muted" role="status">Preparando sua resposta…</p>}</div>
- {statement&&<section className="chat-proposal"><h3>Extrato extraído · {statement.rows.length} transações</h3>{statement.warnings.map((w,i)=><p key={i} className="negative small">{w}</p>)}{statement.rows.length>0&&<><div style={{overflowX:'auto',maxHeight:220}}><table><thead><tr>{statement.headers.map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{statement.rows.map((r,i)=><tr key={i}>{r.map((c,j)=><td key={j}>{c||'⚠ Revisar'}</td>)}</tr>)}</tbody></table></div><button className="button primary" onClick={()=>onTable([statement.headers,...statement.rows].map(r=>r.map(c=>'"'+c.replaceAll('"','""')+'"').join('\t')).join('\n'))}>Revisar colunas e lançamentos</button></>}</section>}
- {management&&<section className="chat-proposal"><h3>{management.operation==='clear'?'Apagar grupo de dados':management.operation==='delete'?'Excluir registro':management.operation==='backup'?'Baixar backup':management.operation==='totals'?'Totais do perfil':'Revisar alteração'} · {management.label}</h3><p>Perfil: {profile.name} · {profile.month}</p><dl>{management.preview.map(c=><div key={c.field}><dt>{c.field}</dt><dd><del>{c.before||'—'}</del> → <strong>{c.after||'—'}</strong></dd></div>)}</dl>{management.warnings.map(w=><p key={w} className="negative">{w}</p>)}{management.operation==='clear'&&<label className="field"><span>Digite APAGAR para confirmar</span><input value={confirmation} onChange={e=>setConfirmation(e.target.value)} autoComplete="off"/></label>}{!applied?<button className={'button '+(['delete','clear'].includes(management.operation)?'danger':'primary')} disabled={busy||management.operation==='clear'&&confirmation!=='APAGAR'} onClick={async()=>{setBusy(true);setError('');try{const result=await onManage(management,confirmation);if(result.backup)download('VR-Financas-backup-'+today()+'.json',JSON.stringify(result.backup,null,2));if(result.totals)setTotals(result.totals);setApplied(true);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>{management.operation==='backup'?'Baixar backup JSON':management.operation==='totals'?'Consultar totais':'Confirmar alteração'}</button>:<p className="positive">{management.operation==='backup'?'Backup baixado.':management.operation==='totals'?'Consulta concluída.':'Alteração salva na nuvem.'}</p>}{totals&&<div><h3>Totais · {totals.month}</h3><dl>{[['Despesas',totals.expenses],['Entradas',totals.income],['Reembolsos previstos',totals.reimbursements]].map(([label,amounts])=><div key={label as string}><dt>{label as string}</dt><dd>{CURRENCIES.map(c=>money((amounts as Record<string,number>)[c]??0,c)).join(' · ')}</dd></div>)}{totals.cards.map(c=><div key={c.id}><dt>{c.name} • {c.lastFour}</dt><dd>{money(c.due,c.currency)}</dd></div>)}{totals.byType.map(t=><div key={t.type}><dt>{t.type}</dt><dd>{CURRENCIES.filter(c=>t.totals[c]).map(c=>money(t.totals[c]??0,c)).join(' · ')||'0,00'}</dd></div>)}</dl></div>}</section>}
- {draft&&<section className="chat-proposal">{!compact&&draft.action==='expense'&&(profile.mascot??DEFAULT_MASCOT).enabled&&<div className="mascot-expense-reaction"><div className={(profile.mascot??DEFAULT_MASCOT).animated?'mascot-annoyed':''}><LiveMascot animated={(profile.mascot??DEFAULT_MASCOT).animated} character={(profile.mascot??DEFAULT_MASCOT).character} stage={mascotStage} annoyed/></div><p>{expenseQuip(draft.fields.type??'',Math.max(0,messages.filter(m=>m.role==='user').length-1),(profile.mascot??DEFAULT_MASCOT).character,draft.fields.mode??'',(profile.mascot??DEFAULT_MASCOT).extraSassy)}<small>Brincadeiras à parte: confira os dados abaixo antes de salvar.</small></p></div>}<h3><ClipboardCheck size={17}/>{ACTION_TITLES[draft.action]} para revisar</h3><dl>{Object.entries(draft.fields).filter(([k,v])=>v&&k!=='timing').map(([k,v])=>{const labels:Record<string,string>={description:'Descrição',name:'Nome',type:'Tipo',mode:'Modalidade',amount:draft.action==='expense'?'Valor total':'Valor',currency:'Moeda',category:'Categoria',share:'% Receber',date:'Data',finalDate:'Data final',cardId:'Cartão',accountId:'Conta',lastFour:'Últimos 4 dígitos',cardKind:'Tipo do cartão',limit:'Limite',day:'Dia de pagamento',balance:'Saldo informado',balanceDate:'Data do saldo',target:'Valor da meta',deadline:'Prazo',goalId:'Objetivo'};if(!labels[k])return null;const value=k==='cardId'?profile.cards.find(x=>x.id===v)?.name:k==='accountId'?profile.accounts.find(x=>x.id===v)?.name:k==='goalId'?profile.goals.find(x=>x.id===v)?.name:v;return <div key={k}><dt>{labels[k]}</dt><dd>{value??'Escolha na revisão'}</dd></div>;})}</dl>{draft.issues.length>0&&<p className="negative small">{draft.issues.join(' ')}</p>}<button className="button primary" onClick={()=>onReview(draft)} disabled={busy}>Revisar e confirmar</button><p className="small muted">Ainda não foi salvo. Você pode editar todos os campos na revisão.</p></section>}
- {!compact&&!messages.length&&<div className="chat-faq-options">{ASSISTANT_FAQ.slice(0,4).map(f=><button className="button" key={f.id} onClick={()=>{setMessages([{role:'user',content:f.question},{role:'assistant',content:friendlyReply(profile,superuser&&f.id==='capabilities'?SUPERUSER_HELP:f.answer)}]);setFaqReplies([1]);}}>{f.question}</button>)}</div>}
- <form onSubmit={send} className={'chat-compose '+(dragging?'chat-drop-active':'')} onDragOver={e=>{if(superuser&&!busy){e.preventDefault();setDragging(true);}}} onDragLeave={()=>setDragging(false)} onDrop={e=>{if(!superuser||busy)return;e.preventDefault();setDragging(false);const file=e.dataTransfer.files[0];if(file)void attach(file);}}>{superuser&&<><input ref={attachment} type="file" hidden accept=".xlsx,.csv,.tsv,image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void attach(file);}}/><button type="button" className="icon" title="Anexar Excel ou imagem" aria-label="Anexar Excel ou imagem" disabled={busy} onClick={()=>attachment.current?.click()}><Plus size={22}/></button><small className="muted">Anexe ou arraste um Excel, CSV ou imagem para cá.</small></>}{image&&<div className="chat-proposal"><img src={image} alt="Prévia do extrato a enviar" style={{maxHeight:140,maxWidth:'100%'}}/><p>{imageName}</p><small>A imagem será enviada à OpenAI ao clicar Enviar.</small><button type="button" className="button" disabled={busy} onClick={()=>{setImage(null);setImageName('');}}>Remover imagem</button></div>}<label className="field"><span>Sua mensagem</span><textarea onPaste={e=>{const file=Array.from(e.clipboardData.files).find(f=>f.type.startsWith('image/'));if(superuser&&file){e.preventDefault();void attach(file);}}} value={input} onChange={e=>setInput(e.target.value)} rows={compact?2:3} maxLength={superuser?200000:2000} placeholder="Descreva um cadastro ou faça uma pergunta…" disabled={busy}/></label><button className="button primary" disabled={busy||!input.trim()&&!image||!table&&messages.length>=12}><Send size={16}/>{table?'Revisar tabela colada':'Enviar ao assistente'}</button>{table&&<p className="small muted">Tabela detectada: revisão local de colunas, sem uso de IA. Os lançamentos ficam pendentes até você salvar.</p>}</form>{error&&<p className="negative" role="alert">{error}</p>}
- <p className="small muted">Ao enviar, seu texto e os nomes de cartões, contas, objetivos, tipos e pessoas deste perfil são enviados à OpenAI para preparar sua resposta. {superuser?'No modo Superusuário, os totais calculados e até 60 registros relevantes deste perfil também são enviados para localizar os dados solicitados. Senhas e credenciais ficam fora do contexto.':'O histórico e os saldos já cadastrados não são enviados automaticamente.'} A conversa não é salva no perfil. Não envie senhas ou números completos de cartão. Limite de 20 mensagens por conta/dia.</p></div>;
+
+ async function send(event:FormEvent) {
+  event.preventDefault();
+  if(acting.current||sessionEnded||!input.trim()&&!image)return;
+  if(table){
+   if(review){setError('Confirme ou descarte a proposta antes de revisar a tabela.');return;}
+   onTable(input);
+   return;
+  }
+  const content=input.trim()||(image?'Extraia as transações desta imagem para revisão.':'');
+  if(content.length>5000){setError('Use até 5.000 caracteres ou importe uma tabela.');return;}
+  const userMessage:ChatMessage={role:'user',content};
+  const earlier:ChatMessage[]=[];
+  let chars=content.length;
+  for(let i=messages.length-1;i>=0&&earlier.length<22;i--){
+   if(chars+messages[i].content.length>35000)break;
+   chars+=messages[i].content.length;
+   earlier.unshift(messages[i]);
+  }
+  if(earlier[0]?.role==='assistant')earlier.shift();
+  acting.current=true;
+  setError('');
+  setBusy('thinking');
+  const controller=new AbortController();
+  request.current=controller;
+  try {
+   await flush();
+   if(controller.signal.aborted)return;
+   const response=await fetch('/api/expense-chat',{
+    method:'POST',headers:{'Content-Type':'application/json','X-Financas-Owner':owner},
+    body:JSON.stringify({profileId:profile.id,today:today(),useAI,localDraft:useAI?undefined:localDraft,messages:[...earlier,userMessage],
+     ...(review?{previousPlan:{commands:review.commands}}:{}),...(image?{image:image.data}:{})}),
+    signal:controller.signal
+   });
+   const result=await response.json() as Reply;
+   if(!response.ok) {
+    if(response.status===401||response.status===403){setSessionEnded(true);setPending(null);}
+    throw Error(result.error||'Não foi possível conversar agora.');
+   }
+   setMessages(old=>[...old,userMessage,{role:'assistant',content:result.reply}]);
+   setInput('');
+   setLocalDraft(result.draft);
+   setReportStatus('');
+   setImage(null);
+   setPending(result.review||result.table||result.backup?result:null);
+   setApplied([]);
+   setConfirmation('');
+  } catch(e) {
+   if(e instanceof Error&&e.name!=='AbortError')setError(e.message);
+  } finally {
+   acting.current=false;
+   request.current=null;
+   setBusy(null);
+  }
+ }
+
+ async function report(dispatch:boolean){
+  const question=error&&input.trim()?input.trim():[...messages].reverse().find(m=>m.role==='user')?.content;
+  const answer=error&&input.trim()?error:[...messages].reverse().find(m=>m.role==='assistant')?.content;
+  if(!question||!answer||reportBusy)return;
+  const pair=question+'\n'+answer,id=reportIds.current[pair]??crypto.randomUUID();reportIds.current[pair]=id;
+  setReportBusy(true);setReportStatus('');
+  try{const response=await fetch('/api/assistant-reports',{method:'POST',headers:{'Content-Type':'application/json','X-Financas-Owner':owner},body:JSON.stringify({id,question,answer,version:VERSION})});const data=await response.json() as {error?:string};if(!response.ok)throw Error(data.error||'Não foi possível registrar.');setReportStatus(dispatch?await sendReportToMac(owner,[id]):'Problema registrado no log. Obrigado!');}catch(e){setReportStatus((e as Error).message);}finally{setReportBusy(false);}
+ }
+
+ async function apply() {
+  if(!pending||acting.current||sessionEnded)return;
+  if(review?.needsDeleteWord&&confirmation!=='APAGAR'||review?.needsPaymentWord&&confirmation!=='PAGO')return;
+  acting.current=true;
+  setBusy('saving');
+  setError('');
+  try {
+   const result=await onManage(pending.backup?{backup:true}:{receipt:pending.receipt,signature:pending.signature},confirmation);
+   if(result.backup) download('VR-Financas-backup-'+today()+'.json',JSON.stringify(result.backup,null,2));
+   const summary=result.backup?'Backup baixado.':review?.affected===1?'1 registro atualizado na nuvem.':(review?.affected??0)+' registros atualizados na nuvem.';
+   setMessages(old=>[...old,{role:'assistant',content:summary}]);
+   setApplied((result.items??[]).filter(item=>!['delete','clear'].includes(item.operation)));
+   setPending(null);
+   setConfirmation('');
+  } catch(e) {
+   setError(e instanceof Error?e.message:'Confira a sincronização antes de tentar novamente.');
+  } finally {
+   acting.current=false;
+   setBusy(null);
+  }
+ }
+
+ function reset() {
+  setMessages([]);setInput('');setError('');setPending(null);setApplied([]);setConfirmation('');setImage(null);
+  setDiscardChat(false);setLocalDraft(undefined);setReportStatus('');reportIds.current={};
+  editor.current?.focus();
+ }
+
+ return <div className="expense-chat assistant-bills">
+  <div className="chat-intro">
+   <div><strong>{profile.name}</strong><p className="muted small">{useAI?'IA externa · usa a API OpenAI.':'Assistente local · sem chamadas à API.'}</p></div>
+   <button className="icon" title="Nova conversa" aria-label="Nova conversa" disabled={!!busy} onClick={()=>currentDraft?setDiscardChat(true):reset()}><RotateCcw size={17}/></button>
+  </div>
+  {discardChat&&<div className="chat-proposal">
+   <p>Descartar o rascunho e iniciar outra conversa?</p>
+   <div className="toolbar-actions"><button className="button" onClick={()=>setDiscardChat(false)}>Continuar aqui</button><button className="button" onClick={reset}>Descartar rascunho</button></div>
+  </div>}
+  <div className="chat-messages" ref={list} role="log" aria-live="polite" aria-label="Conversa com o Assistente VR">
+   {!messages.length&&<p className="muted">O que você quer conferir ou cadastrar? No modo local, faça um pedido por vez.</p>}
+   {messages.map((message,index)=><div className={'chat-message '+message.role} key={index}><small>{message.role==='user'?'Você':'Assistente VR'}</small><p>{message.content}</p></div>)}
+   {busy&&<p role="status" className="muted">{busy==='thinking'?'Consultando e preparando a resposta…':'Salvando a proposta…'}</p>}
+  </div>
+  {!messages.length&&<div className="chat-faq-options">{SAMPLES.map(sample=><button type="button" className="button" key={sample.label} onClick={()=>{setInput(sample.text);editor.current?.focus();}}>{sample.label}</button>)}</div>}
+  {review&&<section className="chat-proposal" aria-label="Proposta para revisar">
+   <h3><ClipboardCheck size={17}/> {review.items.length} {review.items.length===1?'ação':'ações'} para revisar</h3>
+   <p className="small muted">Perfil {profile.name} · Proposta de {displayDate(review.date)}. As mudanças serão salvas juntas.</p>
+   <ol className="assistant-review-list">{review.items.map((item,index)=><li key={index}>
+    <h4>{VERBS[item.operation]} · {item.title}</h4>
+    <small className="muted">{ENTITY_NAMES[item.entity]}</small>
+    {item.changes.length>0&&<dl>{item.changes.map(c=><div key={c.field}><dt>{c.field}</dt><dd>{c.before&&<><del>{c.before}</del> → </>}<strong>{c.after||'—'}</strong></dd></div>)}</dl>}
+    {item.warnings.map(w=><p className="negative small" key={w}>{w}</p>)}
+   </li>)}</ol>
+   {review.needsDeleteWord&&<label className="field"><span>Digite APAGAR para confirmar</span><input value={confirmation} disabled={!!busy} onChange={e=>setConfirmation(e.target.value)} autoComplete="off"/></label>}
+   {review.needsPaymentWord&&<label className="field"><span>Digite PAGO se o dinheiro já saiu ou o reembolso já chegou</span><input value={confirmation} disabled={!!busy} onChange={e=>setConfirmation(e.target.value)} autoComplete="off"/></label>}
+   <div className="toolbar-actions">
+    <button className="button" disabled={!!busy} onClick={()=>{setPending(null);setConfirmation('');setMessages(old=>[...old,{role:'assistant',content:'Proposta descartada.'}]);}}>Descartar</button>
+    <button className={'button '+(review.items.some(i=>i.operation==='delete'||i.operation==='clear')?'danger':'primary')} disabled={!!busy||review.needsDeleteWord&&confirmation!=='APAGAR'||review.needsPaymentWord&&confirmation!=='PAGO'} onClick={()=>void apply()}><Check size={16}/> {confirmsPayment?'Confirmar pagamento':confirmsReceipt?'Confirmar recebimento':'Confirmar e salvar'}</button>
+   </div>
+  </section>}
+  {pending?.backup&&<button className="button" disabled={!!busy} onClick={()=>void apply()}>Baixar backup JSON</button>}
+  {!!applied.length&&<div className="toolbar-actions" aria-label="Abrir registros salvos">{applied.map((item,i)=><button className="text-button" key={i} onClick={()=>onOpen(item)}>Ver {item.title}</button>)}</div>}
+  {pending?.table&&<section className="chat-proposal">
+   <h3>Extrato extraído · {pending.table.rows.length} transações</h3>
+   {pending.table.warnings.map((w,i)=><p key={i} className="negative small">{w}</p>)}
+   {!!pending.table.rows.length&&<><div className="assistant-statement"><table><thead><tr>{pending.table.headers.map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{pending.table.rows.map((r,i)=><tr key={i}>{r.map((c,j)=><td key={j}>{c||'Revisar'}</td>)}</tr>)}</tbody></table></div>
+   <button className="button primary" onClick={()=>{const result=pending.table!;onTable([result.headers,...result.rows].map(r=>r.map(c=>'"'+c.replaceAll('"','""')+'"').join('\t')).join('\n'));}}>Revisar colunas e lançamentos</button></>}
+  </section>}
+  <div className="toolbar-actions"><span className="small muted">Modo:</span><button type="button" className={'button '+(!useAI?'primary':'')} disabled={!!busy} onClick={()=>{setUseAI(false);setPending(null);}}>Local · sem API</button>{superuser&&<button type="button" className={'button '+(useAI?'primary':'')} disabled={!!busy} onClick={()=>{setUseAI(true);setLocalDraft(undefined);setPending(null);}}>Usar IA externa (API)</button>}</div>
+  <form className={'chat-compose '+(dragging?'chat-drop-active':'')} onSubmit={send} onDragOver={e=>{if(!busy){e.preventDefault();setDragging(true);}}} onDragLeave={()=>setDragging(false)} onDrop={e=>{
+   e.preventDefault();setDragging(false);const file=e.dataTransfer.files[0];if(file&&!busy)void attach(file);
+  }}>
+   {image&&<div className="chat-proposal"><img src={image.data} alt="Prévia do extrato" className="assistant-image"/><small>{image.name} · {useAI?'A imagem será enviada à OpenAI ao clicar em Enviar.':'No modo local, imagens não são enviadas à OpenAI. Use Excel/CSV ou escolha IA externa.'}</small><button type="button" className="button" disabled={!!busy} onClick={()=>setImage(null)}>Remover imagem</button></div>}
+   <label className="field"><span>Sua mensagem</span><textarea ref={editor} value={input} onChange={e=>setInput(e.target.value)} rows={3} maxLength={200000} disabled={!!busy||sessionEnded}
+    placeholder={review?'Peça uma correção à proposta…':'Ex.: Quanto vence no BBVA final 1973 em janeiro?'}
+    onKeyDown={event=>{
+     if(event.key!=='Enter'||event.shiftKey||event.nativeEvent.isComposing||event.keyCode===229)return;
+     event.preventDefault();
+     if(!event.repeat)event.currentTarget.form?.requestSubmit();
+    }}
+    onPaste={e=>{const file=Array.from(e.clipboardData.files).find(x=>x.type.startsWith('image/'));if(file){e.preventDefault();void attach(file);}}}/></label>
+   <input ref={attachment} type="file" hidden accept=".xlsx,.xlsm,.csv,.tsv,image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void attach(file);}}/>
+   <div className="assistant-compose-controls"><button type="button" className="button" aria-label="Anexar planilha ou imagem" disabled={!!busy||sessionEnded} onClick={()=>attachment.current?.click()}><Plus size={16}/> Anexar</button>
+    <button className="button primary" disabled={!!busy||sessionEnded||!input.trim()&&!image}><Send size={16}/>{table?'Revisar tabela':'Enviar'}</button>
+   </div>
+  </form>
+  {error&&<p className="negative" role="alert">{error}</p>}
+  {(messages.some(m=>m.role==='user')||error&&input.trim())&&<div className="chat-proposal"><p className="small muted">Ao reportar, a pergunta e a resposta serão compartilhadas com o administrador. Não envie senhas ou números completos de cartão.</p><div className="toolbar-actions"><button className="button" disabled={!!busy||reportBusy} onClick={()=>void report(false)}>Reportar Problema</button>{admin&&<button className="button" disabled={!!busy||reportBusy} onClick={()=>void report(true)}>Reportar e pedir correção</button>}</div>{reportStatus&&<p role="status">{reportStatus}</p>}</div>}
+  <details className="assistant-data-note"><summary>Dados usados na conversa</summary><p>O modo local usa regras e cálculos do app; não chama a OpenAI. Os dados continuam na sua conta da nuvem. A IA externa só é usada quando você escolhe esse modo. Relatos só são salvos ao clicar em Reportar Problema. Evite senhas e números completos de cartão.</p></details>
+ </div>;
 }

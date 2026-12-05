@@ -1,5 +1,6 @@
 'use client';
 import { useEffect,useRef,useState,useCallback } from 'react';
+import type { PlanItem } from '../lib/assistant-plan';
 import { type Workspace,validateWorkspace } from '../lib/finance';
 import { type CachedWorkspace,readLocal,writeLocal,download } from '../lib/browser-storage';
 const EMPTY:Workspace={schemaVersion:1,profiles:[],activeId:null};
@@ -52,9 +53,9 @@ export function useWorkspace(){
     latest.current=next;revision.current=remote.revision;setState(next);setStatus('Salvo na nuvem');setError('');await cache();
    }catch{/* A transient read failure must never replace the local workspace. */}finally{reading=false;}
   }
-  const pull=()=>void refresh();window.addEventListener('focus',pull);window.addEventListener('online',pull);document.addEventListener('visibilitychange',pull);
+  const pull=()=>void refresh();window.addEventListener('focus',pull);window.addEventListener('online',pull);window.addEventListener('financas:refresh-workspace',pull);document.addEventListener('visibilitychange',pull);
   const interval=setInterval(pull,30_000);
-  return()=>{stopped=true;clearInterval(interval);window.removeEventListener('focus',pull);window.removeEventListener('online',pull);document.removeEventListener('visibilitychange',pull);};
+  return()=>{stopped=true;clearInterval(interval);window.removeEventListener('focus',pull);window.removeEventListener('online',pull);window.removeEventListener('financas:refresh-workspace',pull);document.removeEventListener('visibilitychange',pull);};
  },[ready,identity,approval,cache]);
  // Refresh authorization independently of unsynced financial edits.
  useEffect(()=>{if(!ready||!identity)return;let stopped=false,reading=false;
@@ -62,13 +63,17 @@ export function useWorkspace(){
   const check=()=>void checkPermissions();const interval=setInterval(check,30000);window.addEventListener('focus',check);document.addEventListener('visibilitychange',check);return()=>{stopped=true;clearInterval(interval);window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',check);};
  },[ready,identity?.userId]);
  const loadCloud=useCallback(async()=>{const at=sequence.current,who=owner.current?.userId;download('Financas-backup-local-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(latest.current,null,2));const response=await fetch('/api/workspace',{cache:'no-store'});if(!response.ok)throw new Error('Não foi possível carregar a nuvem.');const result=await response.json() as {userId:string;revision:number;state:unknown};if(!who||result.userId!==who||owner.current?.userId!==who)throw new Error('A conta conectada mudou. Entre novamente antes de sincronizar.');if(sequence.current!==at||busy.current)throw new Error('Há novas alterações locais. Salve um novo backup antes de carregar a nuvem.');const next=result.state?validateWorkspace(result.state):EMPTY;latest.current=next;revision.current=result.revision;dirty.current=false;blocked.current=false;setConflict(false);setState(next);setError('');setStatus('Salvo na nuvem');await cache();},[cache]);
+ const flushAssistant=useCallback(async()=>{
+  await pump();
+  if(!owner.current||dirty.current||busy.current||blocked.current||!navigator.onLine)throw Error('Aguarde a sincronização com a nuvem antes de conversar.');
+ },[pump]);
  const manage=useCallback(async(profileId:string,draft:unknown,confirmation:string)=>{
   await pump();if(!owner.current||dirty.current||busy.current||blocked.current||!navigator.onLine)throw Error('Aguarde a sincronização com a nuvem antes de confirmar.');
   const who=owner.current.userId,at=sequence.current;busy.current=true;
-  try{const response=await fetch('/api/assistant-manage',{method:'POST',headers:{'Content-Type':'application/json','X-Financas-Owner':who},body:JSON.stringify({profileId,draft,revision:revision.current,confirm:true,confirmation})});const result=await response.json() as {error?:string;state?:unknown;revision:number;userId?:string;backup?:Workspace;totals?:unknown};if(!response.ok)throw Error(result.error||'Não foi possível aplicar.');
+  try{const response=await fetch('/api/assistant-manage',{method:'POST',headers:{'Content-Type':'application/json','X-Financas-Owner':who},body:JSON.stringify({profileId,draft,revision:revision.current,confirm:true,confirmation})});const result=await response.json() as {error?:string;state?:unknown;revision:number;userId?:string;backup?:Workspace;items?:PlanItem[]};if(!response.ok)throw Error(result.error||'Não foi possível aplicar.');
    if(owner.current?.userId!==who||result.userId&&result.userId!==who)throw Error('A conta mudou. Entre novamente.');
-   if(result.state){if(sequence.current!==at){blocked.current=true;setConflict(true);throw Error('Há novas alterações locais. Carregue a nuvem após exportar seu backup.');}latest.current=validateWorkspace(result.state);revision.current=result.revision;setState(latest.current);setStatus('Salvo na nuvem');await cache();}return result;
+   if(result.state){if(sequence.current!==at){blocked.current=true;setConflict(true);throw Error('Há novas alterações locais. Carregue a nuvem após exportar seu backup.');}latest.current=validateWorkspace(result.state);revision.current=result.revision;setState(latest.current);setStatus('Salvo na nuvem');void cache().catch(()=>{});}return result;
   }finally{busy.current=false;}
  },[pump,cache]);
- return{approval,manage,state,change,ready,identity,signInPath,status,error,conflict,loadCloud,flush:pump,clearError:()=>setError('')};
+ return{approval,manage,state,change,ready,identity,signInPath,status,error,conflict,loadCloud,flush:pump,flushAssistant,clearError:()=>setError('')};
 }

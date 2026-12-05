@@ -11,6 +11,21 @@ const options=(headers:string[],data:(string|number)[][])=>({headers,data,mappin
 test('clipboard handles quotes, semicolons and embedded line breaks',()=>{assert.deepEqual(parseDelimited('Descrição;Valor\n"A; B";10,50\n"Two\nlines";20,00'),[['Descrição','Valor'],['A; B','10,50'],['Two\nlines','20,00']]);assert.throws(()=>parseDelimited('"unterminated'));});
 test('actual XLSX round-trip preserves cells, income and confirmed installment history',async()=>{const p=newProfile('Export test');const e:Entry={id:'e',posted:true,kind:'income',values:{...emptyValues(),description:'Special & <text>',date:'01/11/2026',amount:'100,00',mode:'Parcelada',finalDate:'01/12/2026'},legacy:{start:monthIndex('2026-11')!,final:monthIndex('2026-12'),count:3,paid:1,remaining:2,monthly:5000,debt:10000,reference:monthIndex('2026-11')!}};p.entries=[e];const book=await readWorkbook(file(exportExcel(p)));const [head,...data]=book.sheets[0].rows;const mapped=await mapImport(p,options(head.map(String),data));assert.equal(mapped.entries[0].kind,'income');assert.equal(mapped.entries[0].values.description,e.values.description);assert.equal(mapped.entries[0].values.cardId,'');assert.deepEqual(mapped.entries[0].legacy,e.legacy);assert.equal(mapped.entries[0].posted,false);});
 test('duplicate transaction rows are retained; duplicate whole import blocked',async()=>{const p=newProfile('Import test');const o=options(HEADERS,[['Same','Mercado','Avulsa',-12.34,'EUR','Individual','0','01/11/2026','','',''],['Same','Mercado','Avulsa',-12.34,'EUR','Individual','0','01/11/2026','','','']]);const result=await mapImport(p,o);assert.equal(result.entries.length,2);assert.notEqual(result.entries[0].id,result.entries[1].id);assert.equal(result.entries[0].values.amount,'12,34');p.imports=[result.info];await assert.rejects(mapImport(p,o),/já foi importada/);});
+test('Excel round-trip keeps the custom monthly installment and payment account',async()=>{
+ const p=newProfile('Expense export test');
+ p.accounts=[{id:'bank',name:'Test bank',currency:'EUR',balance:0,balanceDate:'2026-11-01'}];
+ p.entries=[{id:'expense',posted:true,kind:'expense',values:{
+  ...emptyValues(),description:'Installment',mode:'Parcelada',amount:'100,00',monthlyInstallment:'33,00',
+  date:'12/11/2026',finalDate:'12/01/2027',accountId:'bank'
+ }}];
+ const {sheets}=await readWorkbook(file(exportExcel(p)));
+ const [head,...data]=sheets[0].rows;
+ const {entries:[restored]}=await mapImport(p,options(head.map(String),data));
+ assert.equal(restored.values.monthlyInstallment,'33,00');
+ assert.equal(restored.values.accountId,'bank');
+ assert.equal(restored.values.cardId,'');
+ assert.equal(restored.legacy,undefined);
+});
 test('Excel dates, shared text and percent styles read without executing formulas',async()=>{const parts={
  'xl/workbook.xml':'<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Test" r:id="r1"/></sheets></workbook>',
  'xl/_rels/workbook.xml.rels':'<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>',

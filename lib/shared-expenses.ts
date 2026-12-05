@@ -1,0 +1,138 @@
+import {charges, dateParts, inputMoney, monthIndex, monthString, parseMoney, parseShare, registeredExpenseIds, type Currency, type Profile} from './finance.ts';
+
+export const SHARE_MODES = ['half','full','amount','percent'] as const;
+export type SplitMode = typeof SHARE_MODES[number];
+export type InvitationState = 'pending'|'accepted'|'declined'|'ended';
+export type SharedState = 'pending'|'accepted'|'declined'|'cancelled';
+export interface Connection {
+ id:string;
+ name:string;
+ email:string;
+ alias:string;
+ color:string;
+ state:InvitationState;
+ incoming:boolean;
+}
+export interface ShareLine {
+ month:string;
+ billDay:number;
+ transferDate:string;
+ total:number;
+ share:number;
+}
+export interface SharedLine extends ShareLine {
+ paidAt:string|null;
+ sourceMonth?:string;
+ currency?:Currency;
+}
+export interface SharedBill {
+ id:string;
+ connectionId?:string;
+ title:string;
+ person:string;
+ color?:string;
+ currency:Currency;
+ owes:boolean;
+ state:SharedState;
+ ownEntryId:string|null;
+ ownProfileId:string|null;
+ lines:SharedLine[];
+ createdAt:string;
+}
+export interface SharedData { connections:Connection[]; bills:SharedBill[] }
+
+export function protectedExpenseIds(p:Profile,bills:SharedBill[]){
+ const ids=registeredExpenseIds(p);
+ for(const bill of bills){
+  if(!bill.owes&&bill.ownProfileId===p.id&&bill.ownEntryId&&(bill.state==='accepted'||bill.state==='pending'))ids.add(bill.ownEntryId);
+ }
+ return ids;
+}
+
+export interface SharedTerms {mode:SplitMode;portion:number;leadDays:number;startMonth:number|null}
+
+function transferDate(month:string,billDay:number,leadDays:number){
+ const date=dateParts(month+'-'+String(billDay).padStart(2,'0'))!;
+ return new Date(Date.UTC(date.year,date.month-1,date.day-leadDays)).toISOString().slice(0,10);
+}
+
+function splitShare(total:number,mode:SplitMode,portion:number){
+ return mode==='half'?Math.floor((total+1)/2):mode==='full'?total:mode==='amount'?portion:Math.round(total*portion/10000);
+}
+
+export function projectSharedLine(p:Profile,entryId:string,line:ShareLine,terms?:SharedTerms){
+ const entry=p.entries.find(row=>row.id===entryId&&row.kind==='expense');
+ if(!entry)return null;
+ const month=monthIndex(line.month)!;
+ const start=monthIndex(entry.values.date);
+ const due=terms?.startMonth!=null&&start!==null?monthString(month+start-terms.startMonth):line.month;
+ const charge=charges({...p,entries:[entry]},due)[0];
+ if(!charge)return null;
+ const originalDate=transferDate(line.month,line.billDay,0);
+ const lead=terms?.leadDays??Math.round((Date.parse(originalDate)-Date.parse(line.transferDate))/86400000);
+ const share=Math.min(charge.amount,terms?splitShare(charge.amount,terms.mode,terms.portion):Math.round(charge.amount*line.share/line.total));
+ if(share<1)return null;
+ return {sourceMonth:line.month,month:due,billDay:charge.day,transferDate:transferDate(due,charge.day,lead),
+  total:charge.amount,share,currency:charge.currency,paidAt:null};
+}
+
+export function sharedLineVersion(line:ShareLine,currency:Currency){
+ return [line.month,line.billDay,line.transferDate,line.total,line.share,currency].join(':');
+}
+
+export function inviteEmail(value:unknown){
+ const email=typeof value==='string'?value.trim().toLowerCase():'';
+ if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error('Informe um e-mail válido.');
+ return email;
+}
+
+export function connectionAppearance(input:Record<string,unknown>){
+ const alias=input.alias===undefined?'':input.alias;
+ const color=input.color===undefined?'':input.color;
+ if(typeof alias!=='string'||alias.trim().length>80)throw Error('Use um nome de até 80 caracteres.');
+ if(typeof color!=='string'||color!==''&&!/^#[a-f0-9]{6}$/i.test(color))throw Error('Escolha uma cor válida.');
+ return {alias:alias.trim(),color:color.toUpperCase()};
+}
+
+export function buildSharedSchedule(p:Profile,entryId:string,first:string,last:string,mode:SplitMode,portion:string,leadDays:number){
+ const start=monthIndex(first),end=monthIndex(last);
+ if(!/^\d{4}-\d{2}$/.test(first)||!/^\d{4}-\d{2}$/.test(last)||start===null||end===null||end<start||end-start>=36||
+    !Number.isInteger(leadDays)||leadDays<0||leadDays>30)throw Error('Confira o período (até 36 meses) e a antecedência (0 a 30 dias).');
+ if(!SHARE_MODES.includes(mode))throw Error('Escolha como dividir a despesa.');
+ const value=mode==='percent'||mode==='amount'?parseMoney(portion):null;
+ if(mode==='percent'&&(value===null||value<1||value>10000)||mode==='amount'&&(value===null||value<1))throw Error('Informe um valor ou percentual válido.');
+ const entry=p.entries.find(row=>row.id===entryId&&row.kind==='expense'&&row.posted&&!row.ignored);
+ if(!entry)throw Error('Escolha uma despesa salva neste perfil.');
+ if((parseShare(entry.values.share)??0)>0)throw Error('Esta despesa já tem um reembolso local. Para compartilhá-la sem duplicar valores, zere o campo % Receber antes de enviar a proposta.');
+ const lines:ShareLine[]=[];
+ for(let index=start;index<=end;index++){
+  const month=monthString(index);
+  const charge=charges({...p,entries:[entry]},month).find(row=>row.entry.id===entryId);
+  if(!charge)throw Error('A despesa não vence em '+month+'. Escolha apenas os meses com cobrança.');
+  const share=splitShare(charge.amount,mode,value??0);
+  if(share<1||share>charge.amount)throw Error('A parte compartilhada em '+month+' deve ficar entre '+inputMoney(1)+' e '+inputMoney(charge.amount)+'.');
+  lines.push({month,billDay:charge.day,transferDate:transferDate(month,charge.day,leadDays),total:charge.amount,share});
+ }
+ return {title:entry.values.description.slice(0,200),currency:entry.values.currency as Currency,lines,
+  terms:{mode,portion:value??0,leadDays,startMonth:monthIndex(entry.values.date)}};
+}
+
+export function expenseColorTint(color?:string){
+ return color&&/^#[a-f0-9]{6}$/i.test(color)?`color-mix(in srgb, ${color} 15%, white)`:undefined;
+}
+
+export function sharedTransfers(bills:SharedBill[],month:string,profileId:string){
+ return bills.flatMap(bill=>{
+  if(bill.state!=='accepted'||!bill.owes&&bill.ownProfileId!==profileId)return [];
+  return bill.lines.filter(line=>line.transferDate.slice(0,7)===month).map(line=>({...line,billId:bill.id,title:bill.title,person:bill.person,color:bill.color,owes:bill.owes,currency:line.currency??bill.currency}));
+ }).sort((a,b)=>a.transferDate.localeCompare(b.transferDate));
+}
+
+export function openSharedTransfers(bills:SharedBill[],month:string,profileId:string){
+ const open=sharedTransfers(bills,month,profileId).filter(line=>!line.paidAt);
+ return {outgoing:open.filter(line=>line.owes),incoming:open.filter(line=>!line.owes)};
+}
+
+export function overdueSharedPayments(bills:SharedBill[],date:string,profileId:string){
+ return openSharedTransfers(bills,date.slice(0,7),profileId).outgoing.filter(line=>line.transferDate<date);
+}

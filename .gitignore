@@ -47,3 +47,5 @@ yarn-error.log*
 .tools/
 
 .private-audits/
+
+/scripts/local-assistant/__pycache__/

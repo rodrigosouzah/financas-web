@@ -53,37 +53,57 @@ export function parseDelimited(text:string):string[][]{
 const ALIASES:Record<Column,string[]>={description:['descricao','description','conceito','concepto','detalhe','estabelecimento','merchant','movimento'],type:['tipo','spendingtype','segmento'],mode:['modalidade','compra','purchasemode'],amount:['valor','amount','importe','total','debito'],currency:['moeda','currency','divisa'],category:['categoria','category','compartilhamento'],share:['receber','percentualdereembolso','percentualreembolso','reembolso','porcentagem'],date:['data','date','fecha','datadacompra','dataprimeiraparcela'],finalDate:['datapf','datafinal','ultimaparcela','dataultimaparcela'],cardId:['cartao','card','tarjeta','cartaoconta'],accountId:['conta','account','cuenta','contabancaria']};
 export type Mapping=Record<Column,number>;
 export function detectMapping(headers:string[]):Mapping{return Object.fromEntries(COLS.map(k=>[k,headers.findIndex(h=>ALIASES[k].includes(normalize(h)))])) as Mapping;}
-export interface ImportOptions{headers:string[];data:TableCell[][];mapping:Mapping;format:'comma'|'dot';kind:'expense'|'income';defaultCard:string;defaultAccount:string;defaultCurrency:Currency;name:string}
+export interface ImportOptions{headers:string[];data:TableCell[][];mapping:Mapping;format:'comma'|'dot';kind:'expense'|'income';defaultCard:string;defaultAccount:string;defaultCurrency:Currency;name:string;debitsOnly?:boolean}
+function statementReference<T extends {id:string;name:string;lastFour?:string;currency:string}>(records:T[],reference:string,currency:string){
+ if(!reference.trim())return undefined;
+ const clean=normalize(reference);
+ const candidates=records.filter(r=>r.currency===currency&&(r.id===reference||normalize(r.name)===clean||(r.lastFour&&normalize(r.name+r.lastFour)===clean)));
+ return candidates.length===1?candidates[0]:undefined;
+}
+export function importDebit(row:TableCell[],column:number,format:ImportOptions['format']){
+ const raw=row[column];
+ const amount=typeof raw==='number'&&Number.isFinite(raw)?raw:parseMoney(String(raw??''),format);
+ return amount===null?'review':amount<0?'debit':'skip';
+}
+
 export async function mapImport(p:Profile,o:ImportOptions):Promise<{entries:Entry[];info:ImportInfo}>{
  if(o.mapping.description<0||o.mapping.amount<0)throw new Error('Associe as colunas Descrição e Valor.');if(o.data.length>10000)throw new Error('Limite de 10.000 lançamentos por importação.');
  const encoder=new TextEncoder();const hash=await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify([o.headers,o.data])));const fingerprint=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
  if(p.imports.some(i=>i.fingerprint===fingerprint))throw new Error('Esta tabela já foi importada. Nenhuma linha foi duplicada.');
  const importId=uid();const byHeader=(names:string[],row:TableCell[])=>{const index=o.headers.findIndex(x=>names.includes(normalize(x)));return index<0?'':String(row[index]??'');};
- const entries=o.data.filter(row=>row.some(x=>String(x).trim())).map(raw=>{
+ const monthlyValueIndex=o.headers.findIndex(h=>normalize(h)==='valormensaldaparcela');
+ const entries=o.data.filter(row=>row.some(x=>String(x).trim())&&(!o.debitsOnly||
+  importDebit(row,o.mapping.amount,o.format)!=='skip')).map(raw=>{
   const v=emptyValues();for(const k of COLS){const cell=raw[o.mapping[k]];v[k]=cell===undefined?'':typeof cell==='number'?(k==='date'||k==='finalDate'?String(cell):k==='amount'?(Math.abs(cell*100-Math.round(cell*100))<0.00001?inputMoney(Math.abs(Math.round(cell*100))):String(cell).replace('.',',')):String(cell)):String(cell).trim();}
   v.mode=v.mode||((monthIndex(v.finalDate)??0)>(monthIndex(v.date)??Infinity)?'Parcelada':'Avulsa');v.currency=(v.currency||o.defaultCurrency).toUpperCase();v.category=v.category||'Individual';v.share=v.share|| (normalize(v.category)==='individual'?'0':normalize(v.category)==='casal'?'50':'100');
   const sourceAmount=raw[o.mapping.amount];if(typeof sourceAmount!=='number'){const amount=parseMoney(v.amount,o.format);if(amount!==null)v.amount=inputMoney(Math.abs(amount));}
+  const monthlyValue=raw[monthlyValueIndex];
+  if(v.mode==='Parcelada'&&monthlyValue!==undefined&&String(monthlyValue).trim()){
+   const text=String(monthlyValue).trim();
+   const cents=parseMoney(text,typeof monthlyValue==='number'?'dot':o.format);
+   v.monthlyInstallment=cents===null?text:inputMoney(cents);
+  }
   const cardReference=v.cardId,accountReference=v.accountId;
-  const card=p.cards.find(x=>normalize(x.name+' '+x.lastFour)===normalize(cardReference)||cardReference.includes(x.lastFour)&&normalize(cardReference).includes(normalize(x.name)));
-  const account=p.accounts.find(x=>normalize(x.name)===normalize(accountReference));
+  const card=statementReference(p.cards,cardReference,v.currency);
+  const account=statementReference(p.accounts,accountReference,v.currency);
   v.cardId=card?.id||(cardReference?'unlinked:'+cardReference:o.defaultCard);v.accountId=account?.id||(accountReference?'unlinked:'+accountReference:o.defaultAccount);
   let direction=normalize(byHeader(['tipodelancamento','kind','natureza'],raw));const legacyKind=o.headers.findIndex(h=>normalize(h)==='tipo');if(!direction&&legacyKind>=0&&o.data.every(r=>!String(r[legacyKind]??'').trim()||['despesa','expense','saida','entrada','income','receita','recebimento'].includes(normalize(String(r[legacyKind]??''))))){direction=normalize(String(raw[legacyKind]??''));if(o.mapping.type===legacyKind)v.type='';}const kind=['entrada','income','receita','recebimento'].includes(direction)?'income':['despesa','expense','saida','gasto'].includes(direction)?'expense':o.kind;
   const ignored=['nao','no','false','0','ignorar','excluido'].includes(normalize(byHeader(['incluir','include','ativo'],raw)));
-  const entry:Entry={id:uid(),kind,values:v,posted:false,ignored,importId,personId:normalize(v.category)==='casal'?p.people.find(x=>x.active)?.id:p.people.find(x=>normalize(x.name)===normalize(v.category))?.id,raw:raw.map(String)};
+  const entry:Entry={id:uid(),kind,values:v,posted:false,ignored,importId,personId:normalize(v.category)==='casal'?(p.people.filter(x=>x.active).length===1?p.people.find(x=>x.active)?.id:undefined):p.people.find(x=>normalize(x.name)===normalize(v.category))?.id,raw:raw.map(String)};
   const paid=Number(byHeader(['parcelaspagas'],raw)),count=Number(byHeader(['parcelastotais','qtparcelas','quantidadeparcelas'],raw));const monthly=byHeader(['valormensal'],raw),debt=byHeader(['saldodevedorinformado'],raw),remaining=byHeader(['parcelasrestantesinformadas'],raw);
   if(v.mode==='Parcelada'&&(paid>0||monthly||debt)&&monthIndex(v.date)!==null){const start=monthIndex(v.date)!,end=monthIndex(v.finalDate),n=count|| (end!==null?end-start+1:0);if(n>1){entry.legacy={start,final:end,count:n,paid:paid||0,remaining:remaining?Number(remaining):n-paid,monthly:parseMoney(monthly)??Math.round((parseMoney(v.amount)??0)/n),debt:parseMoney(debt)??Math.max(0,(parseMoney(v.amount)??0)-paid*(parseMoney(monthly)??Math.round((parseMoney(v.amount)??0)/n))),reference:start};}}
   const history=byHeader(['historicoparcelas'],raw);if(history){let saved:LegacyPlan;try{saved=JSON.parse(history);}catch{throw new Error('Histórico de parcelas inválido.');}if(!validLegacy(saved))throw new Error('Histórico de parcelas inválido.');entry.legacy=saved;}
   return entry;
- });return{entries,info:{id:importId,name:o.name,fingerprint,headers:o.headers}};
+ });if(!entries.length)throw Error(o.debitsOnly?'Nenhum débito negativo encontrado. Confira a coluna de valor e o formato.':'Nenhuma linha para importar.');return{entries,info:{id:importId,name:o.name,fingerprint,headers:o.headers}};
 }
 function escapeXml(s:string){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');}
 export function exportExcel(p:Profile):Uint8Array{
- const header=[...HEADERS,'Tipo de lançamento','Incluir','Histórico parcelas'];const rows=[header,...p.entries.map(e=>[...COLS.map(k=>k==='cardId'?(p.cards.find(c=>c.id===e.values[k])?p.cards.find(c=>c.id===e.values[k])!.name+' • '+p.cards.find(c=>c.id===e.values[k])!.lastFour:e.values[k].replace('unlinked:','')):k==='accountId'?p.accounts.find(a=>a.id===e.values[k])?.name??e.values[k]:e.values[k]),e.kind==='income'?'Entrada':'Despesa',e.ignored?'Não':'Sim',e.legacy?JSON.stringify(e.legacy):''])];
+ const header=[...HEADERS,'Valor mensal da parcela','Tipo de lançamento','Incluir','Histórico parcelas'];const rows=[header,...p.entries.map(e=>[...COLS.map(k=>k==='cardId'?(p.cards.find(c=>c.id===e.values[k])?p.cards.find(c=>c.id===e.values[k])!.name+' • '+p.cards.find(c=>c.id===e.values[k])!.lastFour:e.values[k].replace('unlinked:','')):k==='accountId'?p.accounts.find(a=>a.id===e.values[k])?p.accounts.filter(a=>a.id===e.values[k]).map(a=>[a.name,a.lastFour].filter(Boolean).join(' • '))[0]:e.values[k].replace('unlinked:',''):e.values[k]),e.values.monthlyInstallment??'',e.kind==='income'?'Entrada':'Despesa',e.ignored?'Não':'Sim',e.legacy?JSON.stringify(e.legacy):''])];
  const cells=rows.map((row,r)=>'<row r="'+(r+1)+'">'+row.map((value,c)=>{const ref=String.fromCharCode(65+c)+(r+1);return '<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+escapeXml(String(value??''))+'</t></is></c>';}).join('')+'</row>').join('');
  const files:Record<string,Uint8Array>={};const add=(path:string,text:string)=>files[path]=strToU8(text);
  add('[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
  add('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
  add('xl/workbook.xml','<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Despesas" sheetId="1" r:id="rId1"/></sheets></workbook>');
  add('xl/_rels/workbook.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>');
- add('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="36" customWidth="1"/><col min="2" max="11" width="20" customWidth="1"/><col min="12" max="14" hidden="1" width="18" customWidth="1"/></cols><sheetData>'+cells+'</sheetData><autoFilter ref="A1:K'+rows.length+'"/></worksheet>');return zipSync(files);
+ add('xl/worksheets/sheet1.xml','<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="36" customWidth="1"/><col min="2" max="12" width="20" customWidth="1"/><col min="13" max="15" hidden="1" width="18" customWidth="1"/></cols><sheetData>'+cells+'</sheetData><autoFilter ref="A1:L'+rows.length+'"/></worksheet>');return zipSync(files);
 }
