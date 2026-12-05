@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {emptyValues,newProfile,type Workspace} from '../lib/finance.ts';
 import {initializeShared,readShared,saveSharedWorkspace,writeShared} from '../lib/shared-store.ts';
-import {expenseColorTint,receivedExpenseRows,sharedLineVersion} from '../lib/shared-expenses.ts';
+import {expenseColorTint,receivedExpenseRows,sharedExpenseDisplayIds,sharedLineVersion} from '../lib/shared-expenses.ts';
 
 test('approved connection receives expenses, edits and row deletion without an additional approval',async()=>{
  const sql=new DatabaseSync(':memory:');
@@ -53,7 +53,15 @@ test('approved connection receives expenses, edits and row deletion without an a
   assert.equal(receivedExpenseRows(initial.bills,'Parceladas','example type',[]).length,2);
   assert.equal(receivedExpenseRows(initial.bills,'Fixas','',[]).length,0);
   assert.equal(receivedExpenseRows(initial.bills,'Todas','unrelated',[]).length,0);
-  assert.equal(receivedExpenseRows((await readShared(db,a)).bills,'Todas','',[]).length,0);
+  const sender=await readShared(db,a);
+  assert.equal(receivedExpenseRows(sender.bills,'Todas','',[]).length,0);
+  assert.equal(state.profiles[0].entries[0].values.category,'Individual');
+  assert.deepEqual([...sharedExpenseDisplayIds(state.profiles[0],sender.bills)],['one']);
+  assert.deepEqual([...sharedExpenseDisplayIds({...state.profiles[0],month:'2027-04'},sender.bills)],['one']);
+  assert.equal(sharedExpenseDisplayIds({...state.profiles[0],id:'different-profile'},sender.bills).size,0);
+  assert.equal(sharedExpenseDisplayIds(state.profiles[0],initial.bills).size,0);
+  const oldReimbursement={...other,values:{...other.values,category:'Casal'}};
+  assert.deepEqual([...sharedExpenseDisplayIds({...p,entries:[oldReimbursement]},[])],['two']);
   await writeShared(db,b,{action:'editConnection',id:connection,alias:'',color:'#289BA3'});
   assert.equal((await readShared(db,b)).bills[0].color,'#289BA3');
   assert.equal((await readShared(db,a)).bills[0].color,'#1847A8');

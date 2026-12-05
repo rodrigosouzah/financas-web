@@ -56,6 +56,19 @@ export function protectedExpenseIds(p:Profile,bills:SharedBill[]){
  return ids;
 }
 
+export function sharedExpenseDisplayIds(profile:Profile,bills:SharedBill[]):Set<string>{
+ const ids=new Set(profile.entries.filter(entry=>{
+  const category=normalize(entry.values.category);
+  return entry.kind==='expense'&&!!category&&category!=='individual';
+ }).map(entry=>entry.id));
+ for(const bill of bills){
+  if(!bill.owes&&bill.ownProfileId===profile.id&&bill.ownEntryId&&bill.lines.length&&(bill.state==='accepted'||bill.state==='pending')){
+   ids.add(bill.ownEntryId);
+  }
+ }
+ return ids;
+}
+
 export interface ReceivedExpenseRow {
  entry:Entry;
  bill:SharedBill;
