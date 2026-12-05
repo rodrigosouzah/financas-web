@@ -243,15 +243,13 @@
   --expense-mode-width: 78px;
   --expense-money-width: 88px;
   --expense-currency-width: 57px;
-  --expense-category-width: 86px;
-  --expense-share-width: 65px;
   --expense-date-width: 78px;
   --expense-source-width: 90px;
   --expense-paid-width: 0px;
   --expense-column-widths: calc(
     var(--expense-index-width) + var(--expense-type-width) + var(--expense-mode-width)
-    + 2 * var(--expense-money-width) + var(--expense-currency-width) + var(--expense-category-width)
-    + var(--expense-share-width) + 2 * var(--expense-date-width) + 2 * var(--expense-source-width)
+    + 2 * var(--expense-money-width) + var(--expense-currency-width)
+    + 2 * var(--expense-date-width) + 2 * var(--expense-source-width)
     + var(--expense-paid-width)
   );
 }
@@ -261,8 +259,6 @@
 .entry-table th[data-column="amount"],
 .entry-table th.monthly-column { width: var(--expense-money-width) }
 .entry-table th[data-column="currency"] { width: var(--expense-currency-width) }
-.entry-table th[data-column="category"] { width: var(--expense-category-width) }
-.entry-table th[data-column="share"] { width: var(--expense-share-width) }
 .entry-table th[data-column="date"],
 .entry-table th[data-column="finalDate"] { width: var(--expense-date-width) }
 .entry-table th[data-column="cardId"],
