@@ -19,13 +19,14 @@ import {createType,deleteType,typeChoices,expenseRows} from '../lib/expense-type
 import {SpendingTypeChart,AnnualExpenseChart} from './spending-charts';
 import {effectiveWidgets} from '../lib/widgets';
 import type {CalendarMode} from '../lib/payment-calendar';
-import {COLS,HEADERS,CURRENCIES,TYPES,MONTHS,VERSION,DEFAULT_WIDGETS,type Currency,type Column,type Profile,type Entry,type BankCard,type BankAccount,type Goal,type Workspace,type Rates,type Values,type ExpenseView,type ChartPreferences,newProfile,uid,today,currentMonth,emptyValues,dateParts,monthIndex,monthString,displayDate,typeDate,parseMoney,inputMoney,money,normalize,validateEntry,charges,installmentCount,entrySchedule,cardSummary,goalProgress,sumCurrency,eurTotal,convert,beneficiary,parseShare,financiallyValid,editValue,typeColor,rowBackground,renameType,validateWorkspace,pendingSummary,postPending} from '../lib/finance';
+import {COLS,HEADERS,CURRENCIES,TYPES,MONTHS,VERSION,DEFAULT_WIDGETS,type Currency,type Column,type Profile,type Entry,type BankCard,type BankAccount,type Goal,type Workspace,type Rates,type Values,type ExpenseView,type ChartPreferences,newProfile,uid,today,currentMonth,emptyValues,dateParts,monthIndex,monthString,displayDate,typeDate,parseMoney,inputMoney,money,normalize,validateEntry,charges,installmentCount,installmentEndDate,installmentOverview,entrySchedule,cardSummary,goalProgress,sumCurrency,eurTotal,convert,beneficiary,parseShare,financiallyValid,editValue,typeColor,rowBackground,renameType,validateWorkspace,pendingSummary,postPending} from '../lib/finance';
 import {readWorkbook,parseDelimited,detectMapping,mapImport,exportExcel,type WorkbookTable,type Mapping,type TableCell} from '../lib/excel';
 import {readLocal,writeLocal,download,createPassword,verifyPassword} from '../lib/browser-storage';
 import {findBank,type BankBrand} from '../lib/banks';
 const NAV=[['home','Início',House],['cards','Cartões',CreditCard],['accounts','Contas',Landmark],['expenses','Despesas',ArrowDownLeft],['income','Entradas',ArrowUpRight],['savings','Poupança Objetiva',Target]] as const;
 type Page=typeof NAV[number][0];
-type Dialog={resumeValues?:Values;resumeDirectOnly?:boolean;seed?:Record<string,string>;values?:Values;kind:string;id?:string;entryKind?:'expense'|'income';type?:string;workbook?:WorkbookTable;name?:string;targetId?:string};
+type EntryDraft=Values & {installmentQuantity?:string};
+type Dialog={resumeValues?:EntryDraft;resumeDirectOnly?:boolean;seed?:Record<string,string>;values?:EntryDraft;kind:string;id?:string;entryKind?:'expense'|'income';type?:string;workbook?:WorkbookTable;name?:string;targetId?:string};
 interface Notice{id:string;title:string;text:string;read:boolean;archived:boolean;resolved?:boolean;action?:boolean}
 const flags:Record<Currency,string>={EUR:'🇪🇺',BRL:'🇧🇷',USD:'🇺🇸'};
 const currencyName=(c:string)=>c==='EUR'?'Euro':c==='BRL'?'Real brasileiro':'Dólar americano';
@@ -40,6 +41,13 @@ function Confirm({title,text,accept,onClose}:{title:string;text:string;accept:()
 function MultiMoney({totals,role='neutral'}:{totals:Record<Currency,number>;role?:'neutral'|'expense'|'income'}){const visible=CURRENCIES.filter(c=>totals[c]!==0);return <div className="multi-money">{(visible.length?visible:['EUR' as Currency]).map(c=><div key={c}><Flag currency={c}/><Money amount={totals[c]} currency={c} role={role}/></div>)}</div>;}
 export default function FinanceApp(){
  const [companionChat,setCompanionChat]=useState(false),[companionReaction,setCompanionReaction]=useState<MascotReaction|null>(null);
+ const [asOf,setAsOf]=useState(today);
+ useEffect(()=>{
+  const refreshDate=()=>setAsOf(today());
+  const timer=window.setInterval(refreshDate,30_000);
+  window.addEventListener('focus',refreshDate);
+  return()=>{window.clearInterval(timer);window.removeEventListener('focus',refreshDate);};
+ },[]);
  const app=useWorkspace();const [page,setPage]=useState<Page>('home'),[dialog,setDialog]=useState<Dialog|null>(null),[banks,setBanks]=useState<BankBrand[]>([]),[rates,setRates]=useState<Rates|null>(null),[rateError,setRateError]=useState(''),[ratesBusy,setRatesBusy]=useState(false),[message,setMessage]=useState(''),[confirm,setConfirm]=useState<{title:string;text:string;accept:()=>void}|null>(null);
  const [unlocked,setUnlocked]=useState<string|null>(null),[accountView,setAccountView]=useState<'accounts'|'bills'>('accounts'),[savingsView,setSavingsView]=useState<'goals'|'suggestions'>('goals'),[expenseTab,setExpenseTab]=useState('Todas'),[query,setQuery]=useState(''),[invoice,setInvoice]=useState<string|null>(null),[billFilter,setBillFilter]=useState<string|null>(null),[accountFilter,setAccountFilter]=useState<string|null>(null),[day,setDay]=useState<number|null>(null),[dayMode,setDayMode]=useState<CalendarMode>('Todas'),[organize,setOrganize]=useState(false),[notifications,setNotifications]=useState(false),[history,setHistory]=useState(false),[notices,setNotices]=useState<Notice[]>([]),[checking,setChecking]=useState(false),[updateAvailable,setUpdateAvailable]=useState(false),[installPrompt,setInstallPrompt]=useState<Event|null>(null),[profileMenu,setProfileMenu]=useState(false);
  const excelInput=useRef<HTMLInputElement>(null),backupInput=useRef<HTMLInputElement>(null),registration=useRef<ServiceWorkerRegistration|null>(null);
@@ -90,7 +98,7 @@ export default function FinanceApp(){
   if(dialog.kind==='mascot')return <Modal title="Aparência do assistente" onClose={close}><MascotSettings value={active.mascot??DEFAULT_MASCOT} onChange={mascot=>updateProfile(p=>({...p,mascot}))}/><div className="modal-actions"><button className="button primary" onClick={close}>Concluir</button></div></Modal>;
   if(dialog.kind==='assistant'&&app.identity)return <Modal title="Assistente VR" className="assistant-modal" onClose={close} wide>{assistantContent()}</Modal>;
   if(dialog.kind==='assistantIncome')return <Modal title="Revisar nova entrada" onClose={close} wide><IncomeForm profile={active} initial={dialog.seed} onCancel={close} onManage={()=>setDialog({kind:'accounts'})} onSave={entry=>{updateProfile(p=>({...p,entries:[...p.entries,entry]}));close();}}/></Modal>;
-  if(dialog.kind==='entry'||dialog.kind==='bill')return <EntryForm onType={values=>setDialog({kind:'type',type:values.type,resumeValues:values,resumeDirectOnly:dialog.kind==='bill'})} initialValues={dialog.values} directOnly={dialog.kind==='bill'} profile={active} entryKind={dialog.entryKind??'expense'} onClose={close} onSave={entry=>{updateProfile(p=>({...p,entries:[...p.entries,entry]}));close();}}/>;
+  if(dialog.kind==='entry'||dialog.kind==='bill')return <EntryForm asOf={asOf} onType={values=>setDialog({kind:'type',type:values.type,resumeValues:values,resumeDirectOnly:dialog.kind==='bill'})} initialValues={dialog.values} directOnly={dialog.kind==='bill'} profile={active} entryKind={dialog.entryKind??'expense'} onClose={close} onSave={entry=>{updateProfile(p=>({...p,entries:[...p.entries,entry]}));close();}}/>;
   if(dialog.kind==='card')return <CardForm seed={dialog.seed} profile={active} card={active.cards.find(c=>c.id===dialog.id)} banks={banks} onClose={close} onSave={card=>{updateProfile(p=>({...p,cards:p.cards.some(c=>c.id===card.id)?p.cards.map(c=>c.id===card.id?card:c):[...p.cards,card]}));close();}}/>;
   if(dialog.kind==='accounts')return <Modal title="Contas bancárias" onClose={close} wide><BankAccountCards profile={active} banks={banks} logo={bank=><Logo bank={bank} banks={banks}/>} flag={currency=><Flag currency={currency}/>} onOpen={id=>{close();showAccount(id);}} onAdd={()=>setDialog({kind:'account'})} onEdit={id=>setDialog({kind:'account',id})} onDelete={id=>setConfirm({title:'Excluir conta?',text:'Os lançamentos serão mantidos para corrigir o vínculo.',accept:()=>updateProfile(p=>({...p,accounts:p.accounts.filter(a=>a.id!==id)}))})}/></Modal>;
   if(dialog.kind==='account')return <AccountForm seed={dialog.seed} profile={active} account={active.accounts.find(a=>a.id===dialog.id)} onClose={close} onSave={account=>{updateProfile(p=>({...p,accounts:p.accounts.some(a=>a.id===account.id)?p.accounts.map(a=>a.id===account.id?account:a):[...p.accounts,account]}));close();}}/>;
@@ -110,7 +118,7 @@ export default function FinanceApp(){
   <main className="display">
    {!app.ready?<div className="loading"><RefreshCw className="spin"/>Abrindo seu espaço financeiro…</div>:!app.identity?<div className="welcome"><div className="welcome-copy"><span className="eyebrow">SEU DINHEIRO, COM CLAREZA</span><h1>Uma visão tranquila.<br/>Da sua vida financeira.</h1><p>Cartões, contas, parcelas e metas. Tudo em um só lugar, com os detalhes que fazem diferença.</p><a className="button primary" href={app.signInPath} target="_top">{app.signInPath==='/auth'?'Entrar na minha conta':'Entrar com ChatGPT'}<ArrowRight size={16}/></a><small>Acesse sua conta para salvar seus perfis com segurança.</small></div><div className="welcome-art"><img src="/icons/icon-512.png" alt="VR Finanças"/><div className="welcome-tag"><CheckCircle size={17}/><span>Windows, Mac e no navegador.</span></div></div></div>:!profile?<div className="welcome"><div className="welcome-copy"><span className="eyebrow">BEM-VINDO AO VR FINANÇAS</span><h1>Seu próximo passo.<br/>Mais clareza.</h1><p>Crie seu perfil e comece com seus próprios dados. Seus cartões, despesas e metas ficam separados dos outros perfis.</p><button className="button primary" onClick={()=>setDialog({kind:'profile'})}><Plus size={16}/>Criar meu perfil</button><button className="text-button" onClick={()=>backupInput.current?.click()}>Já tenho um backup</button></div><div className="welcome-art"><img src="/icons/icon-512.png" alt="VR Finanças"/><div className="welcome-tag"><Cloud size={17}/><span>Na nuvem. Com uma cópia offline.</span></div></div></div>:!active?<div className="locked"><Empty icon={Lock} title={profile.name} text="Este perfil está protegido. Digite a senha para continuar." action="Desbloquear perfil" onAction={()=>setDialog({kind:'unlock',targetId:profile.id})}/></div>:<>
     {pending.total>0&&<div className="pending-banner" role="status"><NotebookPen size={19}/><div><strong>{pending.total} lançamento(s) aguardando revisão</strong><span>As linhas importadas ou novas ainda não entram nos cards, calendário e saldos. {pending.ready} prontas para salvar{pending.invalid?` · ${pending.invalid} com dados para corrigir`:''}.</span></div><div className="toolbar-actions"><button className="button" onClick={()=>setPage('expenses')}>Revisar despesas</button><button className="button primary" disabled={!pending.ready} onClick={savePending}><Check size={15}/>Salvar lançamentos{pending.ready>0?' ('+pending.ready+')':''}</button></div></div>}
-    {page==='home'&&<><div className="page-toolbar"><span className="muted">Seu mês em uma visão</span><div className="toolbar-actions"><button className="button quiet" onClick={()=>setDialog({kind:'widgets'})}><Settings2 size={15}/>Widgets</button><button className={'button quiet '+(organize?'selected':'')} onClick={()=>setOrganize(x=>!x)}><GripVertical size={15}/>{organize?'Concluir':'Organizar'}</button></div></div><WidgetGrid order={homeWidgets} definitions={WIDGETS} organizing={organize} onOrder={widgets=>updateProfile(p=>({...p,widgets,widgetCatalogVersion:3}))} currency={id=>['balance','income','payments','refunds','brazil','types','annualExpenses'].includes(id)?<Flag currency="EUR"/>:null} render={id=><WidgetContent id={id} profile={active} rates={rates} ratesBusy={ratesBusy} rateError={rateError} banks={banks} income={incEUR} expense={expEUR} refund={refEUR} charges={currentCharges} onPage={page=>{setPage(page);if(page==='savings')setSavingsView('goals');if(page==='accounts')setAccountView('accounts');}} onInvoice={showInvoice} onRefresh={refreshRates} onChartChange={prefs=>updateProfile(p=>({...p,chartPreferences:{typeChart:'bars',annualMode:'Todas',...p.chartPreferences,...prefs}}))}/>}/>
+    {page==='home'&&<><div className="page-toolbar"><span className="muted">Seu mês em uma visão</span><div className="toolbar-actions"><button className="button quiet" onClick={()=>setDialog({kind:'widgets'})}><Settings2 size={15}/>Widgets</button><button className={'button quiet '+(organize?'selected':'')} onClick={()=>setOrganize(x=>!x)}><GripVertical size={15}/>{organize?'Concluir':'Organizar'}</button></div></div><WidgetGrid order={homeWidgets} definitions={WIDGETS} organizing={organize} onOrder={widgets=>updateProfile(p=>({...p,widgets,widgetCatalogVersion:3}))} currency={id=>['balance','income','payments','refunds','brazil','types','annualExpenses'].includes(id)?<Flag currency="EUR"/>:null} render={id=><WidgetContent id={id} asOf={asOf} profile={active} rates={rates} ratesBusy={ratesBusy} rateError={rateError} banks={banks} income={incEUR} expense={expEUR} refund={refEUR} charges={currentCharges} onPage={page=>{setPage(page);if(page==='savings')setSavingsView('goals');if(page==='accounts')setAccountView('accounts');}} onInvoice={showInvoice} onRefresh={refreshRates} onChartChange={prefs=>updateProfile(p=>({...p,chartPreferences:{typeChart:'bars',annualMode:'Todas',...p.chartPreferences,...prefs}}))}/>}/>
 {!homeWidgets.length&&<Empty icon={Settings2} title="Seu início, do seu jeito" text="Escolha os widgets que ajudam a acompanhar seu dinheiro." action="Escolher widgets" onAction={()=>setDialog({kind:'widgets'})}/>}</>}
     {page==='cards'&&<><div className="page-heading"><h1>Cartões</h1><p>Veja as faturas e os limites dos seus cartões.</p></div><div className="bank-grid">{active.cards.map(card=>{const s=cardSummary(active,card),brand=findBank(banks,card.name);return <article className="bank-card" key={card.id}><div className="bank-card-header"><h2 style={{color:brand?'#'+brand.color:undefined}}>{card.name}<Flag currency={card.currency}/></h2><Logo bank={card.name} banks={banks}/></div><p className="card-number">•••• {card.lastFour}<span>{card.kind} · Dia {card.day}</span></p><small>A pagar em {MONTHS[Number(active.month.slice(5))-1].toLowerCase()}</small><Money large amount={s.due} currency={card.currency} role="expense"/>{card.kind==='Crédito'?<><Progress value={card.limit?s.used/card.limit:0}/><div className="card-limits"><span>Disponível <strong>{money(s.available??0,card.currency)}</strong></span><span>Limite {money(card.limit,card.currency)}</span></div></>:<p className="muted small">Débito na conta vinculada</p>}<div className="card-actions"><button className="text-button" onClick={()=>showInvoice(card.id)}>Ver extrato<ArrowRight size={13}/></button><span/><button className="icon delete" aria-label={'Excluir '+card.name} onClick={()=>setConfirm({title:'Excluir cartão?',text:'As despesas vinculadas serão mantidas e aparecerão em vermelho até você escolher outro cartão.',accept:()=>updateProfile(p=>({...p,cards:p.cards.filter(c=>c.id!==card.id)}))})}><Trash2 size={15}/></button><button className="icon" aria-label={'Editar '+card.name} onClick={()=>setDialog({kind:'card',id:card.id})}><Pencil size={15}/></button></div></article>;})}<button className="add-bank-card" onClick={()=>setDialog({kind:'card'})}><Plus size={25}/><span>Adicionar cartão</span></button></div></>}
     {page==='accounts'&&<><div className="page-heading"><h1>Contas</h1><p>Banco, final do IBAN e pagamentos do mês.</p></div><div className="section-tabs"><button className={accountView==='accounts'?'selected':''} onClick={()=>setAccountView('accounts')}>Contas bancárias</button><button className={accountView==='bills'?'selected':''} onClick={()=>setAccountView('bills')}>Cobranças diretas</button></div>{accountView==='accounts'?<BankAccountCards profile={active} banks={banks} logo={bank=><Logo bank={bank} banks={banks}/>} flag={currency=><Flag currency={currency}/>} onOpen={showAccount} onAdd={()=>setDialog({kind:'account'})} onEdit={id=>setDialog({kind:'account',id})} onDelete={id=>setConfirm({title:'Excluir conta?',text:'Os lançamentos serão mantidos. Escolha outra conta nas linhas que ficarem em vermelho.',accept:()=>updateProfile(p=>({...p,accounts:p.accounts.filter(a=>a.id!==id)}))})}/>:<div className="bank-grid"><DirectBillCards showAccounts={false} profile={active} banks={banks} logo={bank=><Logo bank={bank} banks={banks}/>} flag={currency=><Flag currency={currency}/>} onOpen={showBill} onOpenAccount={showAccount} onNew={()=>setDialog({kind:'bill',entryKind:'expense'})} onManage={()=>setAccountView('accounts')}/></div>}</>}
@@ -131,12 +139,9 @@ export default function FinanceApp(){
 
 const WIDGETS=[{id:'balance',title:'Saldo projetado',icon:Wallet,size:'1'},{id:'income',title:'Entradas',icon:ArrowUpRight,size:'1'},{id:'payments',title:'Pagamentos do mês',icon:ArrowDownLeft,size:'1'},{id:'refunds',title:'Reembolsos',icon:Users,size:'2'},{id:'cards',title:'Cartões a pagar',icon:CreditCard,size:'2'},{id:'accounts',title:'Contas',icon:Landmark,size:'big'},{id:'savings',title:'Poupança Objetiva',icon:Target,size:'big'},{id:'installments',title:'Parcelamentos',icon:CalendarDays,size:'big'},{id:'brazil',title:'Enviar para o Brasil',icon:Send,size:'2'},{id:'types',title:'Gastos por tipo',icon:ChartPie,size:'big'},{id:'exchange',title:'Câmbio',icon:RefreshCw,size:'1'},{id:'annualExpenses',title:'Despesas em 12 meses',icon:ChartColumn,size:'big'},{id:'calendar',title:'Calendário de pagamentos',icon:CalendarDays,size:'big'}];
 function Statement({items,onClick}:{items:{id:string;name:string;detail?:string;amount:number;currency:Currency;role?:'expense'|'income'|'neutral'}[];onClick?:(id:string)=>void}){return <div className="statement">{items.length?items.map(x=><button key={x.id} onClick={()=>onClick?.(x.id)} disabled={!onClick}><span className="statement-name"><strong>{x.name}</strong>{x.detail&&<small>{x.detail}</small>}</span><Flag currency={x.currency}/><Money amount={x.amount} currency={x.currency} role={x.role??'expense'}/></button>):<p className="muted small">Os detalhes aparecerão conforme você adicionar os dados.</p>}</div>;}
-interface WidgetProps{id:string;profile:Profile;rates:Rates|null;ratesBusy:boolean;rateError:string;banks:BankBrand[];income:ReturnType<typeof eurTotal>;expense:ReturnType<typeof eurTotal>;refund:ReturnType<typeof eurTotal>;charges:ReturnType<typeof charges>;onPage:(p:Page)=>void;onInvoice:(id:string|null,day?:number,mode?:CalendarMode)=>void;onRefresh:()=>void;onChartChange:(prefs:Partial<ChartPreferences>)=>void}
-function WidgetContent({id,profile:p,rates,ratesBusy,rateError,income,expense,refund,charges:items,onPage,onInvoice,onRefresh,onChartChange}:WidgetProps){
+interface WidgetProps{id:string;asOf:string;profile:Profile;rates:Rates|null;ratesBusy:boolean;rateError:string;banks:BankBrand[];income:ReturnType<typeof eurTotal>;expense:ReturnType<typeof eurTotal>;refund:ReturnType<typeof eurTotal>;charges:ReturnType<typeof charges>;onPage:(p:Page)=>void;onInvoice:(id:string|null,day?:number,mode?:CalendarMode)=>void;onRefresh:()=>void;onChartChange:(prefs:Partial<ChartPreferences>)=>void}
+function WidgetContent({id,asOf,profile:p,rates,ratesBusy,rateError,income,expense,refund,charges:items,onPage,onInvoice,onRefresh,onChartChange}:WidgetProps){
  const valid=p.entries.filter(e=>e.posted&&!e.ignored&&financiallyValid(e));
- const installmentEntries=valid.filter(e=>e.kind==='expense'&&e.values.mode==='Parcelada');
- const installmentCharges=items.filter(x=>x.entry.kind==='expense'&&x.entry.values.mode==='Parcelada');
- const debts=sumCurrency(installmentEntries.map(e=>({amount:e.legacy?.debt??parseMoney(e.values.amount)??0,currency:e.values.currency as Currency})));
  const missing=[...new Set([...income.missing,...expense.missing,...refund.missing])];
  if(id==='balance')return <div className="widget-simple"><Money large amount={income.amount+refund.amount-expense.amount}/><small>{income.amount+refund.amount<expense.amount?'Falta cobrir este valor':'Entradas e reembolsos menos pagamentos'}</small>{missing.length>0&&<small className="warning-text">{missing.join(', ')} sem cotação; total parcial.</small>}</div>;
  if(id==='income')return <div className="widget-simple"><Money large amount={income.amount} role="income"/><small>Recebimentos previstos para o mês{income.missing.length?' · total parcial':''}</small></div>;
@@ -145,7 +150,27 @@ function WidgetContent({id,profile:p,rates,ratesBusy,rateError,income,expense,re
  if(id==='refunds'){const byPerson=new Map<string,Record<Currency,number>>();for(const c of items.filter(x=>x.entry.kind==='expense'&&x.share>0)){const amounts=byPerson.get(c.person)||{EUR:0,BRL:0,USD:0};amounts[c.currency]+=Math.round(c.amount*c.share/10000);byPerson.set(c.person,amounts);}return <div className="widget-split"><div className="widget-total"><Money large amount={refund.amount} role="income"/><small>Participações previstas de outras pessoas{refund.missing.length?' · total parcial':''}</small></div><Statement items={[...byPerson].flatMap(([name,totals])=>CURRENCIES.filter(c=>totals[c]).map(c=>({id:name+c,name:name||'Pessoa a definir',amount:totals[c],currency:c,role:'income' as const})))}/></div>;}
  if(id==='accounts')return <div className="accounts-home-widget"><small>Total de pagamentos por conta no mês</small><div className="accounts-home-list">{p.accounts.length?p.accounts.map(account=>{const flow=accountMonthFlow(p,account);return <article key={account.id}><div><strong>{account.name}{account.lastFour?' • '+account.lastFour:''}</strong><Flag currency={account.currency}/><Money amount={flow.amount} currency={account.currency} role="expense"/></div><small>Débitos {money(flow.amount,account.currency,'expense')} · Entradas {money(flow.income,account.currency,'income')}</small><small>Reembolsos previstos {money(flow.refunds,account.currency,'income')}</small>{flow.foreign.length>0&&<small className="negative">Revise os vínculos em outra moeda.</small>}</article>;}):<div className="widget-empty"><Landmark size={24}/><span>Cadastre uma conta bancária para acompanhar o resultado mensal.</span></div>}</div><button className="text-button" onClick={()=>onPage('accounts')}>Ver contas<ArrowRight size={13}/></button></div>;
  if(id==='cards'){const totals=sumCurrency(p.cards.filter(c=>c.kind==='Crédito').map(c=>({amount:cardSummary(p,c).due,currency:c.currency})));return <div className="widget-split"><div className="widget-total"><MultiMoney totals={totals} role="expense"/><small>Faturas do mês selecionado</small></div><Statement items={p.cards.filter(c=>c.kind==='Crédito').map(c=>({id:c.id,name:c.name,detail:'•••• '+c.lastFour,amount:cardSummary(p,c).due,currency:c.currency}))} onClick={onInvoice}/></div>;}
- if(id==='installments')return <div className="installments-widget"><div className="installment-summary-pair"><div><small>Saldo devedor registrado</small>{eurTotal(debts,rates).missing.length?<MultiMoney totals={debts} role="expense"/>:<Money large amount={eurTotal(debts,rates).amount} role="expense"/>}</div><div><small>Parcelas do mês</small><MultiMoney totals={sumCurrency(installmentCharges)} role="expense"/></div></div><div className="installment-progress-list">{installmentEntries.length?installmentEntries.map(e=>{const plan=entrySchedule(e,monthIndex(p.month)!),count=plan.count,remaining=Math.min(count,plan.remaining),elapsed=Math.max(0,count-remaining),progress=count>0?elapsed/count:0;return <article key={e.id}><div className="installment-progress-title"><strong>{e.values.description}</strong><Flag currency={e.values.currency as Currency}/><Money amount={plan.amount} currency={e.values.currency as Currency} role="expense"/></div><div className="installment-progress-label"><span>{remaining>0?'Faltam '+remaining+' parcela(s)':'Sem parcelas previstas a partir deste mês'}</span><span>{elapsed}/{count}</span></div><Progress value={progress}/><small>Saldo registrado: {money(e.legacy?.debt??parseMoney(e.values.amount)??0,e.values.currency as Currency)}</small></article>;}):<div className="widget-empty"><CalendarDays size={24}/><span>Seus parcelamentos aparecerão aqui conforme forem cadastrados.</span></div>}</div><small className="installment-progress-note">Progresso do cronograma até o mês selecionado.</small></div>;
+ if(id==='installments'){
+  const plans=valid.filter(e=>e.kind==='expense'&&e.values.mode==='Parcelada').flatMap(entry=>{
+   const overview=installmentOverview(p,entry,asOf);
+   return overview?[{entry,overview,currency:entry.values.currency as Currency}]:[];
+  });
+  const upcoming=sumCurrency(plans.map(({overview,currency})=>({amount:overview.remainingAmount??0,currency})));
+  const installmentsThisMonth=items.filter(x=>x.entry.kind==='expense'&&x.entry.values.mode==='Parcelada');
+  return <div className="installments-widget">
+   <div className="installment-summary-pair">
+    <div><small>Total a vencer</small><MultiMoney totals={upcoming} role="expense"/></div>
+    <div><small>Parcelas do mês selecionado</small><MultiMoney totals={sumCurrency(installmentsThisMonth)} role="expense"/></div>
+   </div>
+   <div className="installment-progress-list">{plans.length?plans.map(({entry,overview,currency})=><article key={entry.id}>
+    <div className="installment-progress-title"><strong>{entry.values.description}</strong><Flag currency={currency}/><Money amount={overview.remainingAmount??0} currency={currency} role="expense"/></div>
+    <div className="installment-progress-label"><span>{overview.remaining} de {overview.count} a vencer</span>{overview.next&&<span>Próxima em {displayDate(overview.next.date)}</span>}</div>
+    <Progress value={Math.max(0,1-overview.remaining/overview.count)}/>
+    {entry.legacy&&<small>Saldo registrado: {money(entry.legacy.debt,currency)}</small>}
+   </article>):<div className="widget-empty"><CalendarDays size={24}/><span>Seus parcelamentos aparecerão aqui conforme forem cadastrados.</span></div>}</div>
+   <small className="installment-progress-note">Vencimentos a partir de {displayDate(asOf)}.</small>
+  </div>;
+ }
  if(id==='brazil'){const bills=items.filter(x=>x.entry.kind==='expense'&&x.currency==='BRL'),brl=bills.reduce((s,x)=>s+x.amount,0),eur=convert(brl,'BRL','EUR',rates);return <div className="widget-split"><div className="widget-total">{eur!==null?<><Money large amount={eur} role="expense"/><small>Estimativa para cobrir {money(brl,'BRL')}<br/>Cotação de referência, sem taxas</small></>:<><Money large amount={brl} currency="BRL" role="expense"/><small>Aguardando cotação em euros</small></>}</div><Statement items={bills.map(c=>({id:c.entry.id,name:c.entry.values.description,detail:'Dia '+c.day,amount:c.amount,currency:c.currency}))}/></div>;}
  if(id==='calendar')return <PaymentCalendar charges={items} month={p.month} rates={rates} onDay={(day,mode)=>onInvoice(null,day,mode)}/>;
  if(id==='savings')return <div className="savings-widget"><div className="savings-widget-total"><span className="emoji-large">🐷</span><div><small>Total guardado</small><MultiMoney totals={sumCurrency(p.savings.map(s=>({amount:s.amount,currency:s.currency})))}/></div></div><div className="goal-mini-list">{p.goals.length?p.goals.map(g=>{const s=goalProgress(p,g);return <div key={g.id}><div><strong>{g.name}</strong><small>{Math.round(s.progress*100)}%</small></div><Progress value={s.progress}/><small>{money(s.saved,g.currency)} de {money(g.target,g.currency)}</small></div>;}):<p className="muted small">Defina um objetivo para acompanhar sua próxima conquista.</p>}</div><button className="text-button" onClick={()=>onPage('savings')}>Ver objetivos<ArrowRight size={14}/></button></div>;
@@ -176,22 +201,34 @@ function EditCell({value,formatted,onCommit,date=false,className=''}:{value:stri
 
 function ProfileForm({profile,onClose,onSave}:{profile?:Profile;onClose:()=>void;onSave:(name:string,password:string,profile?:Profile)=>Promise<void>}){const [error,setError]=useState(''),[busy,setBusy]=useState(false),[remove,setRemove]=useState(false);return <Modal title={profile?'Editar perfil':'Novo perfil'} onClose={onClose}><form onSubmit={async e=>{e.preventDefault();const form=new FormData(e.currentTarget);setBusy(true);try{await onSave(String(form.get('name')),String(form.get('password')??''),remove&&profile?{...profile,password:undefined}:profile);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><Field label="Nome completo"><input name="name" required maxLength={80} defaultValue={profile?.name??''} autoFocus autoComplete="name"/></Field><Field label={profile?.password?'Nova senha (opcional)':'Senha do perfil (opcional)'}><input name="password" type="password" minLength={8} maxLength={1024} autoComplete="new-password" disabled={remove}/></Field>{profile?.password&&<label className="checkbox-line"><input type="checkbox" checked={remove} onChange={e=>setRemove(e.target.checked)}/>Remover a senha deste perfil</label>}<p className="form-note">A senha limita o acesso ao perfil neste aplicativo. Ela não criptografa os dados do perfil. O acesso à nuvem usa sua conta conectada.</p>{error&&<p className="negative">{error}</p>}<div className="modal-actions"><button type="button" className="button" onClick={onClose}>Cancelar</button><button className="button primary" disabled={busy}>{busy?'Salvando…':'Salvar perfil'}</button></div></form></Modal>;}
 function Unlock({profile,onClose,onUnlock}:{profile:Profile;onClose:()=>void;onUnlock:()=>void}){const [error,setError]=useState(''),[busy,setBusy]=useState(false);return <Modal title={'Desbloquear '+profile.name} onClose={onClose}><form onSubmit={async e=>{e.preventDefault();const pass=String(new FormData(e.currentTarget).get('password'));setBusy(true);if(profile.password&&await verifyPassword(pass,profile.password))onUnlock();else setError('Senha incorreta. Tente novamente.');setBusy(false);}}><Field label="Senha do perfil"><input name="password" type="password" autoFocus required autoComplete="current-password"/></Field>{error&&<p className="negative">{error}</p>}<div className="modal-actions"><button type="button" className="button" onClick={onClose}>Cancelar</button><button className="button primary" disabled={busy}>Desbloquear</button></div></form></Modal>;}
-function EntryForm({profile:p,entryKind,onClose,onSave,directOnly=false,initialValues,onType}:{
- profile:Profile;entryKind:'expense'|'income';onClose:()=>void;onSave:(e:Entry)=>void;
- directOnly?:boolean;initialValues?:Values;onType:(values:Values)=>void;
+function EntryForm({profile:p,asOf,entryKind,onClose,onSave,directOnly=false,initialValues,onType}:{
+ profile:Profile;asOf:string;entryKind:'expense'|'income';onClose:()=>void;onSave:(e:Entry)=>void;
+ directOnly?:boolean;initialValues?:EntryDraft;onType:(values:EntryDraft)=>void;
 }){
- const [v,setV]=useState<Values>(initialValues??{...emptyValues(),date:displayDate(today())});
+ const [v,setV]=useState<EntryDraft>(initialValues??{...emptyValues(),date:displayDate(asOf)});
  const [payment,setPayment]=useState<'accountId'|'cardId'>(
   directOnly||(!v.cardId&&(!!v.accountId||!p.cards.length))?'accountId':'cardId'
  );
  const [timing,setTiming]=useState(false),[error,setError]=useState('');
  const isExpense=entryKind==='expense';
  const isInstallment=v.mode==='Parcelada';
- const hasMonthlyAmount=isExpense&&isInstallment&&!!v.monthlyInstallment?.trim();
- const count=installmentCount(v);
+ const useInstallmentCount=isExpense&&isInstallment;
+ const originalCount=installmentCount(v);
+ const quantity=v.installmentQuantity??(originalCount?String(originalCount):'');
+ const finalDate=useInstallmentCount?installmentEndDate(v.date,Number(quantity)):v.finalDate;
+ const count=installmentCount({...v,finalDate});
+ const hasMonthlyAmount=useInstallmentCount&&!!v.monthlyInstallment?.trim();
  const monthly=parseMoney(v.monthlyInstallment??'');
  const calculatedTotal=hasMonthlyAmount&&monthly!==null&&monthly>0&&count?inputMoney(monthly*count):'';
- const set=(key:keyof Values,value:string)=>setV(old=>({
+ const {installmentQuantity:_,...draftValues}=v;
+ const values:Values={...draftValues,finalDate,amount:v.amount.trim()||calculatedTotal};
+ if(!hasMonthlyAmount)delete values.monthlyInstallment;
+ if(isExpense){
+  if(payment==='accountId')values.cardId='';
+  else values.accountId='';
+ }
+ const preview=useInstallmentCount?installmentOverview(p,{id:'',kind:entryKind,values,posted:false},asOf):null;
+ const set=(key:keyof EntryDraft,value:string)=>setV(old=>({
   ...old,[key]:key==='date'||key==='finalDate'?typeDate(value):value,
   ...(key==='category'?{share:normalize(value)==='individual'?'0':normalize(value)==='casal'?'50':'100'}:{})
  }));
@@ -206,17 +243,15 @@ function EntryForm({profile:p,entryKind,onClose,onSave,directOnly=false,initialV
  return <Modal title={directOnly?'Nova conta a pagar':isExpense?'Nova despesa':'Adicionar entrada'} onClose={onClose} wide>
   <form onSubmit={e=>{
    e.preventDefault();
-   const values={...v,amount:v.amount.trim()||calculatedTotal};
-   if(!hasMonthlyAmount)delete values.monthlyInstallment;
-   if(isExpense){
-    if(payment==='accountId')values.cardId='';
-    else values.accountId='';
-   }
    const entry:Entry={
     id:uid(),kind:entryKind,values,posted:true,
     personId:normalize(v.category)==='casal'?p.people.find(x=>x.active)?.id:p.people.find(x=>normalize(x.name)===normalize(v.category))?.id,
     timing:timing?'endMinus2':'date'
    };
+   if(useInstallmentCount&&!finalDate){
+    setError('Confira a data da primeira parcela e informe de 2 a 360 parcelas.');
+    return;
+   }
    const errors=validateEntry(p,entry);
    if(errors.length){setError(errors.join(' '));return;}
    onSave(entry);
@@ -226,10 +261,11 @@ function EntryForm({profile:p,entryKind,onClose,onSave,directOnly=false,initialV
     <Field label="Tipo"><EntrySelect profile={p} column="type" value={v.type} onChange={value=>set('type',value)} onPersonalize={()=>onType(v)}/></Field>
     <Field label="Modalidade"><EntrySelect profile={p} column="mode" value={v.mode} onChange={value=>set('mode',value)}/></Field>
     <Field label={isInstallment?'Valor total da compra':'Valor'}><input required={!hasMonthlyAmount} inputMode="decimal" placeholder={calculatedTotal||'0,00'} value={v.amount} onChange={e=>set('amount',e.target.value)}/></Field>
-    {isExpense&&isInstallment&&<Field label="Valor mensal da parcela"><input inputMode="decimal" placeholder="Opcional" value={v.monthlyInstallment??''} onChange={e=>set('monthlyInstallment',e.target.value)}/></Field>}
     <Field label="Moeda"><EntrySelect profile={p} column="currency" value={v.currency} onChange={value=>set('currency',value)}/></Field>
     <Field label={isInstallment?'Data da primeira parcela':'Data'}><input required placeholder="dd/mm/aaaa" inputMode="numeric" value={v.date} onChange={e=>set('date',e.target.value)}/></Field>
-    <Field label={isInstallment?'Data P.F. · última parcela':'Data final (opcional)'}><input placeholder="dd/mm/aaaa" inputMode="numeric" required={isInstallment} value={v.finalDate} onChange={e=>set('finalDate',e.target.value)}/></Field>
+    {useInstallmentCount
+     ?<Field label="Número de parcelas"><input type="number" inputMode="numeric" min={2} max={360} step={1} required value={quantity} onChange={e=>set('installmentQuantity',e.target.value)}/></Field>
+     :<Field label={isInstallment?'Data P.F. · última parcela':'Data final (opcional)'}><input placeholder="dd/mm/aaaa" inputMode="numeric" required={isInstallment} value={v.finalDate} onChange={e=>set('finalDate',e.target.value)}/></Field>}
     {isExpense?<>{!directOnly&&<Field label="Forma de pagamento">
      <select value={payment} onChange={e=>choosePayment(e.target.value==='accountId'?'accountId':'cardId')}>
       <option value="cardId">Cartão</option>
@@ -245,9 +281,18 @@ function EntryForm({profile:p,entryKind,onClose,onSave,directOnly=false,initialV
    {isExpense&&payment==='accountId'&&!p.accounts.length&&<p className="form-note">Cadastre uma conta bancária na página Contas para usá-la como forma de pagamento.</p>}
    {!isExpense&&<label className="checkbox-line"><input type="checkbox" checked={timing} onChange={e=>{setTiming(e.target.checked);if(e.target.checked)set('mode','Fixa');}}/>Receber sempre 2 dias antes do fim do mês</label>}
    {isExpense&&normalize(v.category)!=='individual'&&<p className="form-note">Você paga o valor integral. A porcentagem informada entra separadamente em Reembolsos.</p>}
-   {isInstallment&&<p className="form-note">{hasMonthlyAmount
-    ?v.amount.trim()?'A última parcela cobre o restante do valor total.':calculatedTotal?`Total calculado para ${count} parcelas: ${money(parseMoney(calculatedTotal)??0,v.currency as Currency)}.`:'Informe a primeira e a última data para calcular o valor total.'
-    :'O valor é dividido entre a primeira e a última data. A última parcela ajusta os centavos para preservar o total.'}</p>}
+   {useInstallmentCount&&<details className="form-note" open={hasMonthlyAmount||undefined}>
+    <summary>Ajustar valor mensal</summary>
+    <Field label="Valor mensal da parcela"><input inputMode="decimal" placeholder="Opcional" value={v.monthlyInstallment??''} onChange={e=>set('monthlyInstallment',e.target.value)}/></Field>
+    <small>Deixe o total em branco para calculá-lo. Se informar os dois valores, a última parcela cobre o restante.</small>
+   </details>}
+   {preview&&<div className="form-note" aria-live="polite">
+    <strong>{preview.remaining} de {preview.count} parcelas a vencer{preview.remainingAmount!==null&&` · ${money(preview.remainingAmount,v.currency as Currency)}`}</strong>
+    {preview.next&&<div>Próxima parcela em {displayDate(preview.next.date)}{preview.next.amount!==null&&` · ${money(preview.next.amount,v.currency as Currency)}`}</div>}
+    <div>Última parcela em {displayDate(preview.lastDue)}</div>
+    {preview.previous>0&&<div>Vencimentos anteriores: {preview.previous}{preview.previousAmount!==null&&` · ${money(preview.previousAmount,v.currency as Currency)}`}</div>}
+    {calculatedTotal&&!v.amount.trim()&&preview.remainingAmount!==null&&<div>Total da compra: {money(parseMoney(calculatedTotal)!,v.currency as Currency)}</div>}
+   </div>}
    {error&&<p role="alert" className="negative">{error}</p>}
    <div className="modal-actions"><button type="button" className="button" onClick={onClose}>Cancelar</button><button className="button primary">Salvar lançamento</button></div>
   </form>

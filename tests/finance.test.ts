@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newProfile,emptyValues,parseMoney,parseShare,monthIndex,entrySchedule,charges,cardSummary,accountForecast,goalProgress,editValue,validateEntry,validateWorkspace,renameType,convert,type Entry,type Profile} from '../lib/finance.ts';
+import {newProfile,emptyValues,parseMoney,parseShare,monthIndex,entrySchedule,installmentEndDate,installmentOverview,charges,cardSummary,accountForecast,goalProgress,editValue,validateEntry,validateWorkspace,renameType,convert,type Entry,type Profile} from '../lib/finance.ts';
 const idx=(s:string)=>monthIndex(s)!;
 function entry(patch:Partial<Entry['values']>={},kind:Entry['kind']='expense'):Entry{return{id:crypto.randomUUID(),kind,posted:true,values:{...emptyValues(),description:'Model test',amount:'100,00',date:'01/11/2026',accountId:'a',...patch}};}
 function profile():Profile{const p=newProfile('Model test');p.month='2026-11';p.accounts=[{id:'a',name:'Test account',currency:'EUR',balance:100000,balanceDate:'2026-11-01'}];return p;}
@@ -18,6 +18,44 @@ test('a custom monthly installment is preserved in account forecasts and backups
  p.entries=[{...e,values:{...e.values,monthlyInstallment:'50,00'}}];
  assert.match(validateEntry(p,p.entries[0]).join(),/última parcela/);
  assert.deepEqual(charges(p),[]);
+});
+test('installment overview follows the actual day independently of the selected month',()=>{
+ const p=profile();
+ p.month='2027-05';
+ const e=entry({mode:'Parcelada',date:'10/10/2026',finalDate:installmentEndDate('10/10/2026',6),amount:'600,00'});
+ assert.deepEqual(installmentOverview(p,e,'2026-12-05'),{
+  count:6,remaining:4,previous:2,remainingAmount:40000,previousAmount:20000,
+  next:{date:'2026-12-10',amount:10000},lastDue:'2027-03-10'
+ });
+ assert.equal(installmentOverview(p,e,'2026-12-10')?.remaining,4);
+ assert.equal(installmentOverview(p,e,'2026-12-11')?.remaining,3);
+ assert.equal(installmentOverview(p,e,'2027-03-10')?.remaining,1);
+ assert.equal(installmentOverview(p,e,'2027-03-11')?.remaining,0);
+ const draft={...e,values:{...e.values,amount:''}};
+ assert.equal(installmentOverview(p,draft,'2026-12-05')?.remaining,4);
+ assert.equal(installmentOverview(p,draft,'2026-12-05')?.remainingAmount,null);
+});
+test('installments restore the original due day after a shorter month and use card invoice dates',()=>{
+ const p=profile();
+ const e=entry({mode:'Parcelada',date:'31/01/2027',finalDate:installmentEndDate('31/01/2027',3),amount:'100,00',monthlyInstallment:'33,00'});
+ assert.equal(installmentEndDate('31/01/2028',2),'2028-02-29');
+ assert.equal(e.values.finalDate,'2027-03-31');
+ assert.deepEqual(installmentOverview(p,e,'2027-02-28')?.next,{date:'2027-02-28',amount:3300});
+ assert.deepEqual(installmentOverview(p,e,'2027-03-01')?.next,{date:'2027-03-31',amount:3400});
+ assert.equal(installmentOverview(p,e,'2027-03-01')?.remainingAmount,3400);
+ p.cards=[{id:'card',name:'Test',lastFour:'1234',currency:'EUR',kind:'Crédito',day:5,limit:100000}];
+ const cardExpense={...e,values:{...e.values,accountId:'',cardId:'card'}};
+ assert.deepEqual(installmentOverview(p,cardExpense,'2027-02-06')?.next,{date:'2027-03-05',amount:3400});
+});
+test('installment overview keeps confirmed import payments out of the upcoming total',()=>{
+ const e=entry({mode:'Parcelada',date:'12/11/2026',finalDate:'12/01/2027'});
+ const start=idx('2026-11');
+ e.legacy={start,final:start+2,count:3,paid:1,remaining:2,monthly:3300,debt:6000,reference:start,
+  schedule:[{month:start,number:1,amount:3300},{month:start+1,number:2,amount:3300},{month:start+2,number:3,amount:3400}]};
+ const overview=installmentOverview(profile(),e,'2026-12-05');
+ assert.equal(overview?.previous,0);
+ assert.equal(overview?.remaining,2);
+ assert.equal(overview?.remainingAmount,6700);
 });
 test('monthly only, gross expenses retained, reimbursements separate and stable',()=>{const p=profile();p.people=[{id:'person',name:'Test person',active:true}];let e=editValue(p,entry({cardId:'deleted',accountId:''}),'category','Casal');p.entries=[e];assert.equal(charges(p).length,1);assert.equal(charges(p)[0].amount,10000);assert.equal(charges(p)[0].share,5000);assert.match(validateEntry(p,e).join(),/excluído/);assert.equal(charges(p,'2026-12').length,0);p.people[0].active=false;p.people.push({id:'new-person',name:'Another person',active:true});assert.equal(charges(p)[0].person,'Test person');});
 test('month navigation does not release confirmed card limit',()=>{const p=profile();const c={id:'c',name:'Test bank',lastFour:'1234',kind:'Crédito' as const,currency:'EUR' as const,limit:200000,day:5};p.cards=[c];p.entries=[entry({mode:'Parcelada',amount:'900,00',finalDate:'01/01/2027',cardId:'c',accountId:''})];assert.equal(cardSummary(p,c).due,30000);assert.equal(cardSummary(p,c,'2027-02').due,0);assert.equal(cardSummary(p,c,'2027-02').used,90000);assert.equal(cardSummary(p,c).available,110000);});

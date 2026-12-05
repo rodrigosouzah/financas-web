@@ -57,6 +57,14 @@ export function installmentCount(v:Values){
  const first=monthIndex(v.date),last=monthIndex(v.finalDate);
  return first!==null&&last!==null&&last>first&&last-first<360?last-first+1:0;
 }
+const daysInMonth=(index:number)=>new Date(Date.UTC(Math.floor(index/12),index%12+1,0)).getUTCDate();
+export function installmentEndDate(start:string,count:number){
+ const first=dateParts(start);
+ if(!first||!Number.isInteger(count)||count<2||count>360)return '';
+ const last=first.year*12+first.month+count-2;
+ if(last>=2201*12)return '';
+ return `${monthString(last)}-${String(Math.min(first.day,daysInMonth(last))).padStart(2,'0')}`;
+}
 function installmentAmountError(v:Values){
  if(v.mode!=='Parcelada'||!v.monthlyInstallment?.trim())return '';
  const monthly=parseMoney(v.monthlyInstallment),total=parseMoney(v.amount),count=installmentCount(v);
@@ -111,10 +119,37 @@ export function entrySchedule(e:Entry,index:number){
  const rounded=Math.round(total/count);
  const regular=parseMoney(e.values.monthlyInstallment??'')??(rounded*(count-1)>total?Math.floor(total/count):rounded);
  const nth=index-first;const amount=nth>=0&&nth<count?(nth===count-1?total-regular*(count-1):regular):0;
- const remaining=Math.max(0,Math.min(count,first+count-index));const elapsed=Math.max(0,Math.min(count,nth));const debt=total;
+ const remaining=Math.max(0,Math.min(count,first+count-index));const debt=total;
  return{amount,remaining,debt,count};
 }
-export function dueDay(p:Profile,e:Entry,index:number){const card=p.cards.find(x=>x.id===e.values.cardId);const days=new Date(Date.UTC(Math.floor(index/12),index%12+1,0)).getUTCDate();if(e.timing==='endMinus2')return days-2;return Math.min(days,card?.kind==='Crédito'?card.day:dateParts(e.values.date)?.day??1);}
+export function dueDay(p:Profile,e:Entry,index:number){const card=p.cards.find(x=>x.id===e.values.cardId);const days=daysInMonth(index);if(e.timing==='endMinus2')return days-2;return Math.min(days,card?.kind==='Crédito'?card.day:dateParts(e.values.date)?.day??1);}
+export function installmentOverview(p:Profile,e:Entry,asOf:string){
+ const reference=isoDate(asOf),first=monthIndex(e.values.date);
+ const legacy=e.legacy,count=legacy?.count??installmentCount(e.values);
+ if(e.values.mode!=='Parcelada'||!reference||!dateParts(e.values.date)||first===null||!count)return null;
+ const hasAmount=financiallyValid(e);
+ const payments=legacy?.schedule?.length
+  ?legacy.schedule.filter(row=>row.number>legacy.paid&&(legacy.final==null||row.month<=legacy.final))
+  :Array.from({length:legacy?Math.min(legacy.remaining,(legacy.final??Infinity)-legacy.start+1):count},(_,offset)=>{
+   const month=(legacy?.start??first)+offset;
+   return {month,amount:hasAmount?entrySchedule(e,month).amount:0};
+  });
+ let remaining=0,previous=0,remainingAmount=0,previousAmount=0,lastDue='',next:{date:string;amount:number|null}|null=null;
+ for(const {month,amount} of payments){
+  const date=`${monthString(month)}-${String(dueDay(p,e,month)).padStart(2,'0')}`;
+  if(date>lastDue)lastDue=date;
+  if(date<reference){
+   previous++;
+   previousAmount+=amount;
+  }else{
+   remaining++;
+   remainingAmount+=amount;
+   if(!next||date<next.date)next={date,amount:hasAmount?amount:null};
+   else if(date===next.date&&next.amount!==null)next.amount+=amount;
+  }
+ }
+ return {count,remaining,previous,remainingAmount:hasAmount?remainingAmount:null,previousAmount:hasAmount?previousAmount:null,next,lastDue};
+}
 export function charges(p:Profile,month=p.month):Charge[]{const index=monthIndex(month);if(index===null)return[];return p.entries.filter(e=>e.posted&&!e.ignored&&financiallyValid(e)).map(e=>{const s=entrySchedule(e,index);return{entry:e,amount:s.amount,currency:e.values.currency as Currency,day:dueDay(p,e,index),remaining:s.remaining,debt:s.debt,share:parseShare(e.values.share)??0,person:beneficiary(p,e)};}).filter(x=>x.amount!==0);}
 export const sumCurrency=(items:{amount:number;currency:Currency}[])=>Object.fromEntries(CURRENCIES.map(c=>[c,items.filter(x=>x.currency===c).reduce((a,x)=>a+x.amount,0)])) as Record<Currency,number>;
 export function convert(cents:number,from:Currency,to:Currency,rates:Rates|null){if(from===to)return cents;const a=from==='EUR'?1:rates?.perEuro[from],b=to==='EUR'?1:rates?.perEuro[to];return a&&b?Math.round(cents/a*b):null;}
