@@ -278,3 +278,127 @@
 .overdue-total{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 3px 4px;color:var(--secondary);font-size:.84rem}
 .overdue-payments ul{min-height:0;max-height:14rem}
 .overdue-payments .bill-agenda-row time{color:var(--red)}
+
+/* Assistant dialog with one scrollable conversation and a fixed composer. */
+.assistant-modal.modal.wide[open] {
+ display: flex;
+ flex-direction: column;
+ width: min(840px, calc(100vw - 40px));
+ height: min(790px, calc(100dvh - 56px));
+ max-height: calc(100dvh - 56px);
+ padding: 0;
+ overflow: hidden;
+ border-radius: 22px;
+}
+.assistant-modal .modal-top {
+ position: relative;
+ top: auto;
+ flex: none;
+ padding: 16px 23px;
+ margin: 0;
+ border-bottom: 1px solid var(--line);
+ background: var(--card);
+}
+.assistant-modal .modal-top h2 { font-size: 17px; }
+.assistant-modal .modal-subtitle { margin-top: 3px; font-size: 12px; color: var(--secondary); }
+.vr-conversation { flex: 1; min-height: 0; gap: 0; }
+.vr-chat-scroll {
+ flex: 1;
+ min-height: 0;
+ overflow: auto;
+ overscroll-behavior: contain;
+ scrollbar-gutter: stable;
+ scroll-padding-block: 18px;
+}
+.vr-chat-content {
+ width: min(100%, 700px);
+ min-height: 100%;
+ margin-inline: auto;
+ padding: 24px clamp(16px, 4vw, 35px);
+ display: flex;
+ flex-direction: column;
+ gap: 16px;
+}
+.vr-chat-content-empty { justify-content: center; }
+.vr-chat-welcome { text-align: center; padding: 20px 0; }
+.vr-chat-welcome img { display: block; margin: 0 auto 15px; }
+.vr-chat-welcome h3 { font-size: clamp(22px, 3.4vw, 31px); font-weight: 640; letter-spacing: -.025em; margin: 0 0 18px; }
+.vr-chat-welcome .chat-faq-options { justify-content: center; }
+.vr-chat-welcome .button { border-radius: 999px; padding-inline: 13px; }
+.vr-chat-log { display: flex; flex-direction: column; gap: 18px; }
+.vr-chat-log:empty { display: none; }
+.vr-chat-log .chat-message { font-size: 15px; line-height: 1.65; }
+.vr-chat-log .chat-message.assistant { max-width: 100%; padding: 2px 0; background: transparent; }
+.vr-chat-log .chat-message.user { max-width: min(88%, 560px); padding: 9px 15px; border-radius: 17px; background: #eaf3ff; }
+.vr-chat-status { font-size: 13px; }
+.vr-chat-content .chat-proposal { background: #fafafb; }
+.vr-chat-content .assistant-review-list li { background: white; }
+.vr-chat-bottom {
+ flex: none;
+ width: min(100%, 700px);
+ margin-inline: auto;
+ padding: 10px clamp(16px, 4vw, 35px) 12px;
+ background: var(--card);
+}
+.vr-chat-compose {
+ padding: 10px 11px 8px;
+ border: 1px solid var(--line);
+ border-radius: 22px;
+ box-shadow: 0 3px 12px #1c263b08;
+}
+.vr-chat-compose:focus-within { border-color: #9cc4ef; }
+.vr-chat-compose textarea {
+ display: block;
+ width: 100%;
+ min-height: 28px;
+ max-height: 120px;
+ padding: 3px 7px;
+ border: 0;
+ border-radius: 0;
+ outline: none;
+ box-shadow: none;
+ resize: none;
+ background: transparent;
+ color: var(--text);
+ font: inherit;
+ font-size: 16px;
+ line-height: 1.45;
+}
+.vr-chat-tools { display: flex; align-items: center; gap: 5px; margin-top: 5px; }
+.vr-chat-icon, .vr-chat-send {
+ display: inline-grid;
+ place-items: center;
+ width: 40px;
+ height: 40px;
+ border: 0;
+ border-radius: 50%;
+ background: transparent;
+ color: var(--text);
+ cursor: pointer;
+}
+.vr-chat-icon:hover:not(:disabled) { background: var(--canvas); }
+.vr-chat-send { margin-left: auto; background: var(--blue); color: white; }
+.vr-chat-send:disabled { background: #ececf0; color: #777780; }
+.vr-chat-icon:disabled, .vr-chat-send:disabled { cursor: default; }
+.vr-chat-footer { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 6px 12px; padding: 8px 4px 0; }
+.vr-chat-footer .assistant-data-note p { max-height: 6em; overflow: auto; margin: 5px 0; }
+.vr-chat-report-actions { display: flex; flex-wrap: wrap; gap: 3px 12px; }
+.vr-chat-report-actions .text-button { font-size: 11px; min-height: 23px; }
+.vr-chat-feedback { margin: 4px 0 6px; font-size: 12px; overflow-wrap: anywhere; }
+.vr-chat-confirm { display: grid; gap: 6px; margin-bottom: 8px; font-size: 13px; }
+.vr-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 600px) {
+ .assistant-modal.modal.wide[open] {
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  margin: 0;
+ }
+ .assistant-modal .modal-top { padding: calc(9px + env(safe-area-inset-top, 0px)) 15px 9px; }
+ .vr-chat-content { padding-inline: 15px; }
+ .vr-chat-bottom { padding: 6px 12px calc(7px + env(safe-area-inset-bottom, 0px)); }
+ .vr-chat-icon, .vr-chat-send { width: 44px; height: 44px; }
+ .vr-chat-footer { gap: 4px 10px; }
+}

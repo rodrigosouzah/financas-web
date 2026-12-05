@@ -39,12 +39,12 @@ function Flag({currency}:{currency:Currency}){return <span className="flag" aria
 function Money({amount,currency='EUR',role='neutral',large=false}:{amount:number;currency?:Currency;role?:'neutral'|'expense'|'income';large?:boolean}){return <span className={`money ${large?'large':''} ${amount===0?'':role==='expense'?'negative':role==='income'?'positive':amount<0?'negative':''}`}>{money(amount,currency,role)}</span>;}
 function Progress({value}:{value:number}){return <div className="progress" role="progressbar" aria-valuenow={Math.round(Math.max(0,Math.min(1,value))*100)} aria-valuemin={0} aria-valuemax={100}><span style={{width:Math.max(0,Math.min(1,value))*100+'%'}}/></div>;}
 function Logo({bank,banks}:{bank:string;banks:BankBrand[]}){const b=findBank(banks,bank);return b?.logo?<img className="bank-logo" src={'/banks/'+b.logo} alt={b.name}/>:<Landmark className="bank-logo fallback" aria-label="Banco"/>;}
-function Modal({title,children,onClose,wide=false,className='',dismissOutside=false}:{title:string;children:React.ReactNode;onClose:()=>void;wide?:boolean;className?:string;dismissOutside?:boolean}){const ref=useRef<HTMLDialogElement>(null);useEffect(()=>{ref.current?.showModal();return()=>{ref.current?.close();};},[]);return <dialog ref={ref} className={'modal '+(wide?'wide':'')+' '+className} onCancel={e=>{e.preventDefault();onClose();}} onClick={event=>{
+function Modal({title,subtitle,children,onClose,wide=false,className='',dismissOutside=false}:{title:string;subtitle?:string;children:React.ReactNode;onClose:()=>void;wide?:boolean;className?:string;dismissOutside?:boolean}){const ref=useRef<HTMLDialogElement>(null);useEffect(()=>{ref.current?.showModal();return()=>{ref.current?.close();};},[]);return <dialog ref={ref} className={'modal '+(wide?'wide':'')+' '+className} onCancel={e=>{e.preventDefault();onClose();}} onClick={event=>{
  if(!dismissOutside||event.target!==event.currentTarget)return;
  const {left,right,top,bottom}=event.currentTarget.getBoundingClientRect();
  const {clientX,clientY}=event;
  if(clientX<left||clientX>right||clientY<top||clientY>bottom)onClose();
-}} aria-label={title}><div className="modal-top"><h2>{title}</h2><button className="icon" aria-label="Fechar" onClick={onClose}><X size={19}/></button></div>{children}</dialog>;}
+}} aria-label={title}><div className="modal-top"><div><h2>{title}</h2>{subtitle&&<p className="modal-subtitle">{subtitle}</p>}</div><button className="icon" aria-label="Fechar" onClick={onClose}><X size={19}/></button></div>{children}</dialog>;}
 function DismissibleDetails({children}:{children:React.ReactNode}){
  const ref=useRef<HTMLDetailsElement>(null);
  useEffect(()=>{
@@ -201,7 +201,7 @@ export default function FinanceApp(){
   if(item.entity==='goal'||item.entity==='saving'){setPage('savings');setSavingsView('goals');if(item.entity==='goal')setDialog({kind:'goal',id:item.id});}
   if(item.entity==='settings')setPage('home');
  };
- const assistantContent=()=>active&&app.identity&&canUseAssistant?<AssistantChat key={active.id} profile={active} owner={app.identity.userId} admin={app.identity.accessOwner===true} superuser={app.identity.superuser===true} flush={app.flushAssistant}
+ const assistantContent=()=>active&&app.identity&&canUseAssistant?<AssistantChat key={active.id} profile={active} owner={app.identity.userId} admin={app.identity.accessOwner===true} flush={app.flushAssistant}
   onDraftState={setAssistantDraft} onOpen={openAssistantRecord} onFile={openExcel}
   onTable={text=>{try{const rows=parseDelimited(text);setDialog({kind:'import',workbook:{sheets:[{name:'Tabela no chat',rows}],missingFormulas:0},name:'Extrato colado no Assistente VR'});}catch(e){tell((e as Error).message);}}}
   onManage={(draft,confirmation)=>app.manage(active.id,draft,confirmation)}/>:null;
@@ -212,7 +212,7 @@ export default function FinanceApp(){
   if(dialog.kind==='guide')return <Guide onClose={close} install={installPrompt?async()=>{await (installPrompt as Event&{prompt:()=>Promise<void>}).prompt();setInstallPrompt(null);}:null}/>;
   if(!active)return null;
   if(dialog.kind==='mascot')return <Modal title="Aparência do assistente" onClose={close}><MascotSettings value={effectiveMascotPreferences(active.mascot)} onChange={mascot=>updateProfile(p=>({...p,mascot}))}/><div className="modal-actions"><button className="button primary" onClick={close}>Concluir</button></div></Modal>;
-  if(dialog.kind==='assistant'&&canUseAssistant)return <Modal title="Assistente VR" className="assistant-modal" dismissOutside onClose={()=>{
+  if(dialog.kind==='assistant'&&canUseAssistant)return <Modal title="Assistente VR" subtitle={active.name} className="assistant-modal" dismissOutside onClose={()=>{
    if(assistantDraft&&!window.confirm('Fechar o Assistente VR e descartar o rascunho da conversa?'))return;
    setAssistantDraft(false);close();
   }} wide>{assistantContent()}</Modal>;
