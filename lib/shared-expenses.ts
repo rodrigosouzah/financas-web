@@ -192,10 +192,60 @@ export function expenseColorTint(color?:string){
  return color&&/^#[a-f0-9]{6}$/i.test(color)?`color-mix(in srgb, ${color} 15%, white)`:undefined;
 }
 
+export interface PaymentShare {
+ id:string;
+ name:string;
+ color?:string;
+ currency:Currency;
+ amount:number;
+ receives:boolean;
+}
+
+export function paymentShares(profile:Profile,bills:SharedBill[],rows:Charge[],month=profile.month){
+ const linked=new Map<string,SharedBill[]>();
+ const appearances=new Map<string,SharedBill|null>();
+ for(const bill of bills){
+  if(bill.state!=='accepted')continue;
+  const name=normalize(bill.person);
+  const known=appearances.get(name);
+  if(known===undefined)appearances.set(name,bill);
+  else if(known&&known.connectionId!==bill.connectionId)appearances.set(name,null);
+  if(bill.ownProfileId!==profile.id||!bill.ownEntryId)continue;
+  const shares=linked.get(bill.ownEntryId)??[];
+  shares.push(bill);linked.set(bill.ownEntryId,shares);
+ }
+ const shares=new Map<string,PaymentShare>();
+ const add=(part:Omit<PaymentShare,'id'>,identity:string)=>{
+  const id=JSON.stringify([identity,part.currency,part.receives]);
+  const current=shares.get(id);
+  if(current)current.amount+=part.amount;
+  else if(part.amount>0)shares.set(id,{...part,id});
+ };
+ for(const row of rows){
+  if(row.entry.kind!=='expense')continue;
+  const bills=linked.get(row.entry.id)??[];
+  let shared=false;
+  for(const bill of bills){
+   for(const line of bill.lines){
+    const currency=line.currency??bill.currency;
+    if(line.month!==month||line.billDay!==row.day||row.currency!==currency)continue;
+    shared=true;
+    add({name:bill.person,color:bill.color,currency,amount:bill.owes?line.total-line.share:line.share,receives:!bill.owes},bill.connectionId??normalize(bill.person));
+   }
+  }
+  if(!shared&&row.share>0){
+   const name=row.person||'Pessoa a definir';
+   const related=appearances.get(normalize(row.person));
+   add({name,color:related?.color,currency:row.currency,amount:Math.round(row.amount*row.share/10000),receives:true},related?.connectionId??normalize(name));
+  }
+ }
+ return [...shares.values()].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')||a.currency.localeCompare(b.currency));
+}
+
 export function sharedTransfers(bills:SharedBill[],month:string,profileId:string){
  return bills.flatMap(bill=>{
   if(bill.state!=='accepted'||bill.ownProfileId!==null&&bill.ownProfileId!==profileId)return [];
-  return bill.lines.filter(line=>line.transferDate.slice(0,7)===month).map(line=>({...line,billId:bill.id,connectionId:bill.connectionId,title:bill.title,person:bill.person,color:bill.color,owes:bill.owes,currency:line.currency??bill.currency}));
+  return bill.lines.filter(line=>line.transferDate.slice(0,7)===month).map(line=>({...line,billId:bill.id,connectionId:bill.connectionId,ownEntryId:bill.ownEntryId,title:bill.title,person:bill.person,color:bill.color,owes:bill.owes,currency:line.currency??bill.currency}));
  }).sort((a,b)=>a.transferDate.localeCompare(b.transferDate));
 }
 

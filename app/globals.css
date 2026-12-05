@@ -456,3 +456,13 @@
 .account-statement :is(th,td):last-child { text-align:right; white-space:nowrap; }
 .account-statement td small { display:block; margin-top:3px; }
 .account-statement tfoot th { text-align:left; }
+
+.payment-shares { display:flex; flex-direction:column; gap:3px; color:var(--green); font-size:11px; line-height:1.35; min-width:0; }
+.payment-shares>span { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px; min-width:0; }
+.payment-shares strong { font-weight:600; color:inherit; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.payment-shares.compact { max-width:100%; align-items:center; gap:1px; font-size:clamp(7px,.73vw,10px); line-height:11px; }
+.payment-shares.compact>span { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.calendar-month-shares { flex-shrink:0; align-self:flex-end; max-height:72px; overflow:auto; }
+.bank-card>.payment-shares { margin:-7px 0 12px; }
+.statement-amount { display:flex; flex-direction:column; align-items:flex-end; min-width:0; }
+.statement-amount .payment-shares>span,.bill-agenda-row .payment-shares>span,.account-statement td .payment-shares>span { justify-content:flex-end; }

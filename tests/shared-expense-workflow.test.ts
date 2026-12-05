@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {charges,emptyValues,newProfile,type Workspace} from '../lib/finance.ts';
 import {initializeShared,readShared,saveSharedWorkspace,writeShared} from '../lib/shared-store.ts';
-import {expenseColorTint,receivedExpenseRows,sharedExpenseDisplayIds,sharedLineVersion,sharedPaymentsToSend,sharedPaymentVersion,reimbursementsToReceive} from '../lib/shared-expenses.ts';
+import {accountMonthFlow} from '../lib/direct-bills.ts';
+import {expenseColorTint,paymentShares,receivedExpenseRows,sharedExpenseDisplayIds,sharedLineVersion,sharedPaymentsToSend,sharedPaymentVersion,reimbursementsToReceive} from '../lib/shared-expenses.ts';
 
 test('approved connection receives expenses, edits and row deletion without an additional approval',async()=>{
  const sql=new DatabaseSync(':memory:');
@@ -54,6 +55,27 @@ test('approved connection receives expenses, edits and row deletion without an a
   assert.equal(receivedExpenseRows(initial.bills,'Fixas','',[]).length,0);
   assert.equal(receivedExpenseRows(initial.bills,'Todas','unrelated',[]).length,0);
   const sender=await readShared(db,a);
+  const senderProfile=state.profiles[0];
+  const chargesForBill=charges(senderProfile).filter(row=>row.entry.id==='one');
+  const colored=paymentShares(senderProfile,sender.bills,chargesForBill);
+  assert.deepEqual(colored.map(row=>[row.name,row.amount,row.color,row.receives]),[['Guest',600,'#1847A8',true]]);
+  assert.equal(paymentShares(senderProfile,sender.bills,chargesForBill,'2026-11').length,0);
+  assert.equal(paymentShares({...senderProfile,id:'foreign'},sender.bills,chargesForBill).length,0);
+  assert.equal(paymentShares(senderProfile,initial.bills,chargesForBill).length,0);
+  const debit={id:'synthetic-debit',name:'Example debit account',currency:'EUR' as const,balance:0,balanceDate:'2026-12-01'};
+  const receiving={...debit,id:'synthetic-receiving',name:'Example receiving account'};
+  const bankProfile={...senderProfile,accounts:[debit,receiving],entries:senderProfile.entries.map(entry=>
+   entry.id==='one'?{...entry,values:{...entry.values,accountId:debit.id}}:entry
+  )};
+  assert.equal(accountMonthFlow(bankProfile,debit,sender.bills).refunds,600);
+  assert.equal(accountMonthFlow(bankProfile,receiving,sender.bills).refunds,0);
+  const explicitlyRouted={...bankProfile,people:[{id:'p',name:'Guest',active:true,reimbursementAccounts:{EUR:receiving.id}}]};
+  assert.equal(accountMonthFlow(explicitlyRouted,debit,sender.bills).refunds,0);
+  assert.equal(accountMonthFlow(explicitlyRouted,receiving,sender.bills).refunds,600);
+  const earlyTransfer=sender.bills.map(bill=>({...bill,lines:bill.lines.map((line,index)=>index?line:{...line,transferDate:'2026-11-30'})}));
+  assert.equal(accountMonthFlow({...bankProfile,month:'2026-11'},debit,earlyTransfer).refunds,600);
+  assert.equal(accountMonthFlow(bankProfile,debit,earlyTransfer).refunds,0);
+  assert.equal(paymentShares(senderProfile,earlyTransfer,chargesForBill)[0].amount,600);
   const local={
    ...p,people:[{id:'local',name:'Guest',active:true},{id:'other',name:'Example payer',active:true}],
    entries:[
@@ -106,6 +128,8 @@ test('approved connection receives expenses, edits and row deletion without an a
   assert.equal(afterReceipt.pending.EUR,0);
   assert.equal(afterReceipt.received.EUR,800);
   assert.equal(afterReceipt.total.EUR,800);
+  const booked=await readShared(db,a);
+  assert.equal(accountMonthFlow(bankProfile,debit,booked.bills).received,800);
   assert.deepEqual(afterReceipt.statement.map(line=>[line.amount,line.confirmed]),[[800,true]]);
   const remove={action:'deleteExpense',profileId:p.id,entryId:'one'};
   await assert.rejects(()=>writeShared(db,b,remove));
