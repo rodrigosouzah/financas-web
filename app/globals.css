@@ -404,3 +404,8 @@
 }
 
 .vr-chat-confirm-buttons { margin-bottom: 8px; }
+
+.bank-card { border-top: 3px solid var(--bank-payment-accent, transparent); }
+.entry-table td.expense-payment-source {
+ border-inline-start: 4px solid var(--expense-payment-accent);
+}

@@ -7,9 +7,21 @@ export function findBank(banks:BankBrand[],name:string):BankBrand|null{
  return found;
 }
 
+const BBVA:BankBrand={
+ id:'bbva',name:'BBVA',aliases:['Banco Bilbao Vizcaya Argentaria'],color:'00288F',
+};
+const BBVA_DEBIT='63ADEE';
+
+export function bankPaymentColor(banks:BankBrand[],name:string,kind:'credit'|'debit'){
+ const brand=findBank(banks,name)??findBank([BBVA],name);
+ return brand?.id==='bbva'&&kind==='debit'?BBVA_DEBIT:brand?.color;
+}
+
 export function paymentSourceColor(
  banks:BankBrand[],cards:BankCard[],accounts:BankAccount[],values:Pick<Values,'cardId'|'accountId'>
 ){
- const source=cards.find(card=>card.id===values.cardId)??accounts.find(account=>account.id===values.accountId);
- return source?findBank(banks,source.name)?.color:undefined;
+ const card=cards.find(item=>item.id===values.cardId);
+ if(card)return bankPaymentColor(banks,card.name,card.kind==='Crédito'?'credit':'debit');
+ const account=accounts.find(item=>item.id===values.accountId);
+ return account?bankPaymentColor(banks,account.name,'debit'):undefined;
 }

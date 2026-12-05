@@ -97,3 +97,16 @@ test('expense coloring uses the linked bank brand and keeps the tint readable',a
  assert.equal(expenseColorTint('#004481'),'color-mix(in srgb, #004481 15%, white)');
  assert.equal(expenseColorTint('invalid'),undefined);
 });
+
+test('BBVA debit cards and direct account payments use the light blue payment color',async()=>{
+ const {paymentSourceColor}=await import('../lib/banks.ts');
+ const brand={id:'bbva',name:'BBVA',aliases:['Banco Bilbao Vizcaya Argentaria'],color:'00288F'};
+ const credit={id:'credit',name:'BBVA',lastFour:'0001',currency:'EUR' as const,kind:'Crédito' as const,limit:2000,day:5};
+ const debit={...credit,id:'debit',name:'BBVA Débito',lastFour:'0002',kind:'Débito' as const,limit:0};
+ const account={id:'account',name:'Banco Bilbao Vizcaya Argentaria',currency:'EUR' as const,balance:0,balanceDate:'2026-12-01'};
+ const color=(cardId:string,accountId:string)=>paymentSourceColor([brand],[credit,debit],[account],{cardId,accountId});
+ assert.equal(color('credit',''),'00288F');
+ assert.equal(color('debit',''),'63ADEE');
+ assert.equal(color('','account'),'63ADEE');
+ assert.equal(paymentSourceColor([], [debit], [], {cardId:'debit',accountId:''}),'63ADEE');
+});
