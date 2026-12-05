@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newProfile,emptyValues,parseMoney,parseShare,monthIndex,entrySchedule,installmentEndDate,installmentPlan,installmentOverview,charges,cardSummary,accountForecast,goalProgress,editValue,validateEntry,validateWorkspace,renameType,convert,type Entry,type Profile} from '../lib/finance.ts';
+import {newProfile,emptyValues,parseMoney,parseShare,monthIndex,entrySchedule,installmentEndDate,installmentPlan,installmentOverview,editInstallment,installmentDetails,charges,cardSummary,accountForecast,goalProgress,editValue,validateEntry,validateWorkspace,renameType,convert,type Entry,type Profile} from '../lib/finance.ts';
 const idx=(s:string)=>monthIndex(s)!;
 function entry(patch:Partial<Entry['values']>={},kind:Entry['kind']='expense'):Entry{return{id:crypto.randomUUID(),kind,posted:true,values:{...emptyValues(),description:'Model test',amount:'100,00',date:'01/11/2026',accountId:'a',...patch}};}
 function profile():Profile{const p=newProfile('Model test');p.month='2026-11';p.accounts=[{id:'a',name:'Test account',currency:'EUR',balance:100000,balanceDate:'2026-11-01'}];return p;}
@@ -30,6 +30,25 @@ test('monthly amount and count save an exact schedule with a clamped end date',(
  assert.ok('error' in installmentPlan('31/02/2027','2','125,45'));
  assert.ok('error' in installmentPlan('31/01/2027','2','0'));
  assert.ok('error' in installmentPlan('31/01/2027','360','999999999,99'));
+});
+test('editing an installment count recalculates dates and cents without creating another entry',()=>{
+ const p=profile();
+ const e=entry({mode:'Parcelada',date:'31/01/2027',finalDate:'2027-03-31',amount:'100,00',monthlyInstallment:'33,00'});
+ p.entries=[e];
+ const unchanged=editInstallment(p,e,'31/01/2027','3','33,00');
+ assert.equal(unchanged.values.amount,'100,00');
+ const moved=editValue(p,e,'date','28/02/2027');
+ assert.equal(moved.values.amount,'100,00');
+ assert.equal(moved.values.finalDate,'2027-04-28');
+ const updated=editInstallment(p,e,'31/01/2027','2','45,53');
+ assert.equal(updated.id,e.id);
+ assert.equal(updated.values.amount,'91,06');
+ assert.equal(updated.values.finalDate,'2027-02-28');
+ assert.deepEqual(installmentDetails(updated),{count:2,monthly:4553});
+ const confirmed={...p,occurrenceStatus:{[e.id]:{'2027-01':{paidAt:'2027-01-31',paidAmount:3300,currency:'EUR' as const}}}};
+ assert.throws(()=>editInstallment(confirmed,e,'31/01/2027','2','45,53'),/já confirmadas/);
+ assert.equal(editInstallment(confirmed,e,'31/01/2027','2','33,00').values.amount,'66,00');
+ assert.throws(()=>editValue(confirmed,e,'date','01/02/2027'),/já confirmadas/);
 });
 test('installment overview follows the actual day independently of the selected month',()=>{
  const p=profile();

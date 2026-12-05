@@ -24,7 +24,7 @@ export type OccurrenceStatus = {paidAt?:string;receivedAt?:string;paidAmount?:nu
 export interface Profile {occurrenceStatus?:Record<string,Record<string,OccurrenceStatus>>;mascot?:MascotPreferences;expenseView?:ExpenseView;chartPreferences?:ChartPreferences;widgetCatalogVersion?:number; id:string; name:string; password?:Password; cards:BankCard[]; accounts:BankAccount[]; people:Person[]; entries:Entry[]; goals:Goal[]; savings:Saving[]; imports:ImportInfo[]; types:string[]; colors:Record<string,string>; widgets:string[]; month:string; widgetSizes?:Record<string,string> }
 export interface Workspace { schemaVersion:1; profiles:Profile[]; activeId:string|null }
 export interface Rates { date:string; fetchedAt:string; perEuro:Partial<Record<Currency,number>>; source:'ECB' }
-export const VERSION = '0.3.0-web.72';
+export const VERSION = '0.3.0-web.73';
 export const normalize = (s:string) => s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 export const today = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 export const currentMonth = () => today().slice(0,7);
@@ -167,6 +167,36 @@ export function entrySchedule(e:Entry,index:number){
  const remaining=Math.max(0,Math.min(count,first+count-index));const debt=total;
  return{amount,remaining,debt,count};
 }
+export function installmentDetails(entry:Entry){
+ const first=monthIndex(entry.values.date);
+ const count=entry.legacy?.count??installmentCount(entry.values);
+ const monthly=entry.legacy?.monthly??(first!==null&&count?entrySchedule(entry,first).amount:0);
+ return {count,monthly};
+}
+
+export function editInstallment(p:Profile,entry:Entry,date:string,quantity:string,monthly:string):Entry{
+ if(entry.kind!=='expense'||entry.values.mode!=='Parcelada')throw Error('Escolha uma despesa parcelada.');
+ if(entry.legacy)throw Error('Este financiamento tem parcelas e saldo históricos confirmados.');
+ const plan=installmentPlan(date,quantity,monthly);
+ if('error' in plan)throw Error(plan.error);
+ const previous=installmentDetails(entry);
+ const sameAmounts=previous.count===Number(quantity)&&previous.monthly===parseMoney(monthly);
+ const values={...entry.values,date:isoDate(date),finalDate:plan.finalDate};
+ if(!sameAmounts)Object.assign(values,plan);
+ const next={...entry,values};
+ const before=Object.hasOwn(p.occurrenceStatus??{},entry.id)?p.occurrenceStatus![entry.id]:{};
+ for(const [month,status] of Object.entries(before)){
+  if(!status.paidAt&&!status.receivedAt)continue;
+  const index=monthIndex(month);
+  if(index===null)continue;
+  const original=entrySchedule(entry,index).amount;
+  if(original>0&&(entrySchedule(next,index).amount!==original||dueDay(p,entry,index)!==dueDay(p,next,index))){
+   throw Error('A alteração afeta parcelas já confirmadas. Confira os pagamentos registrados antes de alterar o plano.');
+  }
+ }
+ return next;
+}
+
 export function dueDay(p:Profile,e:{timing?:Entry['timing'];values:Pick<Values,'date'|'cardId'>},index:number){const card=p.cards.find(x=>x.id===e.values.cardId);const days=daysInMonth(index);if(e.timing==='endMinus2')return days-2;return Math.min(days,card?.kind==='Crédito'?card.day:dateParts(e.values.date)?.day??1);}
 export function installmentOverview(p:Profile,e:Entry,asOf:string){
  const reference=isoDate(asOf),first=monthIndex(e.values.date);
@@ -205,6 +235,10 @@ export function cardSummary(p:Profile,card:BankCard,month=p.month){const idx=mon
 export function accountForecast(p:Profile,account:BankAccount,month=p.month){if(account.balanceKnown===false)return null;const target=monthIndex(month)!,start=monthIndex(account.balanceDate);if(start===null||target<start)return null;const date=isoDate(account.balanceDate);let balance=account.balance,income=0,expense=0;for(let m=start;m<=target;m++){for(const c of charges(p,monthString(m))){if(c.entry.values.accountId!==account.id||c.currency!==account.currency)continue;const at=`${monthString(m)}-${String(c.day).padStart(2,'0')}`;if(at<=date)continue;balance+=c.entry.kind==='income'?c.amount:-c.amount;if(m===target){if(c.entry.kind==='income')income+=c.amount;else expense+=c.amount;}}}return{balance,income,expense};}
 export function goalProgress(p:Profile,g:Goal,month=p.month,asOf?:string){const saved=p.savings.filter(x=>x.goalId===g.id&&x.currency===g.currency&&!!isoDate(x.date)&&(asOf?isoDate(x.date)<=asOf:isoDate(x.date).slice(0,7)<=month)).reduce((s,x)=>s+x.amount,0),left=Math.max(0,g.target-saved);const due=monthIndex(g.deadline),start=monthIndex(month)!;const months=due===null?1:Math.max(1,due-start+1);return{saved,left,monthly:Math.ceil(left/months),progress:g.target>0?Math.min(1,saved/g.target):0,overdue:due!==null&&due<start&&left>0};}
 export function editValue(p:Profile,e:Entry,column:Column,value:string):Entry {
+ if(e.kind==='expense'&&e.values.mode==='Parcelada'&&!e.legacy&&column==='date'&&isoDate(value)!==isoDate(e.values.date)){
+  const {count,monthly}=installmentDetails(e);
+  if(count&&monthly)return editInstallment(p,e,value,String(count),inputMoney(monthly));
+ }
  const values={...e.values,[column]:column==='date'||column==='finalDate'?typeDate(value):value};
  if(column==='mode'&&value!=='Parcelada')delete values.monthlyInstallment;
  if(e.posted&&['amount','date','finalDate'].includes(column)){const error=installmentAmountError(values);if(error)throw new Error(error);}

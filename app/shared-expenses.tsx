@@ -1,7 +1,8 @@
 'use client';
 import {useEffect,useRef,useState,type FormEvent,type Ref} from 'react';
 import {ArrowDownLeft,ArrowUpRight,Check,Link2,Pencil,Plus} from 'lucide-react';
-import {displayDate,inputMoney,money,sumCurrency,monthIndex,monthString,CURRENCIES,type Entry,type Profile} from '../lib/finance';
+import {DateInput} from './date-input';
+import {displayDate,isoDate,inputMoney,money,sumCurrency,monthIndex,monthString,CURRENCIES,type Entry,type Profile} from '../lib/finance';
 import {buildSharedSchedule,openSharedTransfers,expenseColorTint,sharedTransfers,sharedPaymentVersion,type ConnectionPayer,type SharedBill,type SharedData,type SplitMode} from '../lib/shared-expenses';
 
 type Action=(input:Record<string,unknown>)=>Promise<void>;
@@ -196,10 +197,10 @@ function SharedBillRow({bill,busy,month,canEdit,run}:{bill:SharedBill;busy:boole
   </div>)}
   {edit&&canEdit&&<form className="shared-invite" onSubmit={event=>{
    event.preventDefault();
-   void run({action:'editLine',id:bill.id,...edit},'Alteração salva e visível para '+bill.person+'.',()=>setEdit(null));
+   void run({action:'editLine',id:bill.id,...edit,date:isoDate(edit.date)},'Alteração salva e visível para '+bill.person+'.',()=>setEdit(null));
   }}>
    <label className="field"><span>Valor da parte</span><input required inputMode="decimal" value={edit.share} onChange={event=>setEdit({...edit,share:event.target.value})}/></label>
-   <label className="field"><span>Data de envio</span><input required type="date" value={edit.date} onChange={event=>setEdit({...edit,date:event.target.value})}/></label>
+   <label className="field"><span>Data de envio</span><DateInput required value={edit.date} onValueChange={date=>setEdit({...edit,date})}/></label>
    <button type="button" className="button" onClick={()=>setEdit(null)}>Cancelar</button>
    <button className="button primary" disabled={busy}>Salvar para os dois</button>
   </form>}
