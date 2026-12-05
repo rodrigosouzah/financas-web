@@ -6,7 +6,7 @@ export function PaymentShares({shares,compact=false}:{shares:PaymentShare[];comp
  return <span className={'payment-shares'+(compact?' compact':'')}>{shares.map(share=>{
   const amount=money(share.amount,share.currency,share.receives?'income':'neutral');
   return <span key={share.id} style={{color:share.color}} title={share.name+' · '+amount}>
-   <span>{share.name}</span> <strong>{amount}</strong>
+   <span className="sr-only">{share.name}: </span><strong>{amount}</strong>
   </span>;
  })}</span>;
 }
