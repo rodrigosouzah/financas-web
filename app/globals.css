@@ -445,3 +445,14 @@
 .shared-receivables-people>span { display:inline-flex; align-items:baseline; gap:5px; }
 .shared-receivables-people .money { font-size:11px; }
 .shared-receivables-details .statement { overflow:visible; min-height:0; flex:none; }
+
+.account-statement { display:grid; gap:12px; }
+.account-statement-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:start; gap:12px; }
+.account-statement-header h2, .account-statement-header p, .account-statement .table-note { margin:0; }
+.account-statement-header p, .account-statement td small { color:var(--secondary); }
+.account-statement-total { display:grid; gap:4px; justify-items:end; }
+.account-statement table { width:100%; min-width:540px; border-collapse:collapse; font-size:12px; }
+.account-statement th, .account-statement td { padding:9px 10px; text-align:left; border-bottom:1px solid var(--line); }
+.account-statement :is(th,td):last-child { text-align:right; white-space:nowrap; }
+.account-statement td small { display:block; margin-top:3px; }
+.account-statement tfoot th { text-align:left; }

@@ -9,9 +9,10 @@ export function accountMonthDebits(p:Profile,account:BankAccount){const linked=c
 /** Expected reimbursements are routed to the registered person's receiving account. */
 export function accountMonthFlow(p:Profile,account:BankAccount){
  const debits=accountMonthDebits(p,account),all=charges(p),incomes=all.filter(c=>c.entry.kind==='income'&&c.entry.values.accountId===account.id),incomeRows=incomes.filter(c=>c.currency===account.currency);
- const openDebits=debits.rows.filter(c=>!confirmedOccurrence(p,c,'paidAt')).reduce((sum,c)=>sum+c.amount,0);
+ const openRows=debits.rows.filter(c=>!confirmedOccurrence(p,c,'paidAt'));
+ const openDebits=openRows.reduce((sum,c)=>sum+c.amount,0);
  const routed=all.filter(c=>c.entry.kind==='expense'&&c.share>0).flatMap(c=>{const person=c.entry.personId?p.people.find(person=>person.id===c.entry.personId):p.people.find(person=>normalize(person.name)===normalize(beneficiary(p,c.entry)));if(!person)return[];const destination=person.reimbursementAccounts?.[c.currency]||c.entry.values.accountId;if(destination!==account.id)return[];return[{...c,amount:Math.round(c.amount*c.share/10000),person:person.name,received:confirmedOccurrence(p,c,'receivedAt')}];});
  const refundRows=routed.filter(c=>c.currency===account.currency),income=incomeRows.reduce((sum,c)=>sum+c.amount,0),refunds=refundRows.reduce((sum,c)=>sum+c.amount,0);
  const received=refundRows.filter(c=>c.received).reduce((sum,c)=>sum+c.amount,0);
- return{...debits,openDebits,income,incomeRows,refunds,received,refundRows,net:income+refunds-debits.amount,foreign:[...debits.foreign,...incomes.filter(c=>c.currency!==account.currency),...routed.filter(c=>c.currency!==account.currency)]};
+ return{...debits,openRows,openDebits,income,incomeRows,refunds,received,refundRows,net:income+refunds-debits.amount,foreign:[...debits.foreign,...incomes.filter(c=>c.currency!==account.currency),...routed.filter(c=>c.currency!==account.currency)]};
 }
