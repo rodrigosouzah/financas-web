@@ -24,7 +24,7 @@ export type OccurrenceStatus = {paidAt?:string;receivedAt?:string;paidAmount?:nu
 export interface Profile {occurrenceStatus?:Record<string,Record<string,OccurrenceStatus>>;mascot?:MascotPreferences;expenseView?:ExpenseView;chartPreferences?:ChartPreferences;widgetCatalogVersion?:number; id:string; name:string; password?:Password; cards:BankCard[]; accounts:BankAccount[]; people:Person[]; entries:Entry[]; goals:Goal[]; savings:Saving[]; imports:ImportInfo[]; types:string[]; colors:Record<string,string>; widgets:string[]; month:string; widgetSizes?:Record<string,string> }
 export interface Workspace { schemaVersion:1; profiles:Profile[]; activeId:string|null }
 export interface Rates { date:string; fetchedAt:string; perEuro:Partial<Record<Currency,number>>; source:'ECB' }
-export const VERSION = '0.3.0-web.79';
+export const VERSION = '0.3.0-web.80';
 export const normalize = (s:string) => s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 export const today = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 export const currentMonth = () => today().slice(0,7);
@@ -138,8 +138,8 @@ export function validateEntry(p:Profile,e:Entry):string[]{
 }
 export function financiallyValid(e:Entry){const v=e.values,amount=parseMoney(v.amount);return amount!==null&&amount>0&&CURRENCIES.includes(v.currency as Currency)&&dateParts(v.date)!==null&&['Avulsa','Fixa','Parcelada'].includes(v.mode)&&(!v.finalDate||dateParts(v.finalDate)!==null)&&(v.mode!=='Parcelada'||!!e.legacy||installmentCount(v)>0&&!installmentAmountError(v));}
 /** Import drafts are durable but require explicit review before affecting totals. */
-export function pendingSummary(p:Profile){const pending=p.entries.filter(e=>!e.posted&&!e.ignored);const ready=pending.filter(e=>validateEntry(p,e).length===0);return{total:pending.length,ready:ready.length,invalid:pending.length-ready.length};}
-export function postPending(p:Profile):Profile{return{...p,entries:p.entries.map(e=>!e.posted&&!e.ignored&&validateEntry(p,e).length===0?{...e,posted:true}:e)};}
+export function pendingSummary(p:Profile,kind?:Entry['kind']){const pending=p.entries.filter(e=>(!kind||e.kind===kind)&&!e.posted&&!e.ignored);const ready=pending.filter(e=>validateEntry(p,e).length===0);return{total:pending.length,ready:ready.length,invalid:pending.length-ready.length};}
+export function postPending(p:Profile,kind?:Entry['kind']):Profile{return{...p,entries:p.entries.map(e=>(!kind||e.kind===kind)&&!e.posted&&!e.ignored&&validateEntry(p,e).length===0?{...e,posted:true}:e)};}
 export interface Charge { entry:Entry; amount:number; currency:Currency; day:number; remaining:number; debt:number; share:number; person:string }
 export function entrySchedule(e:Entry,index:number){
  const first=monthIndex(e.values.date),total=parseMoney(e.values.amount);if(first===null||total===null||total<=0)return{amount:0,remaining:0,debt:0,count:0};
@@ -167,6 +167,15 @@ export function entrySchedule(e:Entry,index:number){
  const remaining=Math.max(0,Math.min(count,first+count-index));const debt=total;
  return{amount,remaining,debt,count};
 }
+export function expenseTableAmounts(entry:Entry,month:string){
+ if(entry.values.mode!=='Parcelada')return {value:parseMoney(entry.values.amount),total:null};
+ const index=monthIndex(month);
+ return {
+  value:index===null||entry.ignored?null:entrySchedule(entry,index).amount||null,
+  total:parseMoney(entry.values.amount),
+ };
+}
+
 export function installmentDetails(entry:Entry){
  const first=monthIndex(entry.values.date);
  const count=entry.legacy?.count??installmentCount(entry.values);

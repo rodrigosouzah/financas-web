@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newProfile,emptyValues,parseMoney,parseShare,monthIndex,entrySchedule,installmentEndDate,installmentPlan,installmentOverview,editInstallment,installmentDetails,charges,cardSummary,accountForecast,goalProgress,editValue,validateEntry,validateWorkspace,renameType,convert,type Entry,type Profile} from '../lib/finance.ts';
+import {newProfile,emptyValues,parseMoney,parseShare,monthIndex,entrySchedule,installmentEndDate,installmentPlan,installmentOverview,editInstallment,installmentDetails,expenseTableAmounts,charges,cardSummary,accountForecast,goalProgress,editValue,validateEntry,validateWorkspace,renameType,convert,type Entry,type Profile} from '../lib/finance.ts';
 const idx=(s:string)=>monthIndex(s)!;
 function entry(patch:Partial<Entry['values']>={},kind:Entry['kind']='expense'):Entry{return{id:crypto.randomUUID(),kind,posted:true,values:{...emptyValues(),description:'Model test',amount:'100,00',date:'01/11/2026',accountId:'a',...patch}};}
 function profile():Profile{const p=newProfile('Model test');p.month='2026-11';p.accounts=[{id:'a',name:'Test account',currency:'EUR',balance:100000,balanceDate:'2026-11-01'}];return p;}
@@ -49,6 +49,14 @@ test('editing an installment count recalculates dates and cents without creating
  assert.throws(()=>editInstallment(confirmed,e,'31/01/2027','2','45,53'),/já confirmadas/);
  assert.equal(editInstallment(confirmed,e,'31/01/2027','2','33,00').values.amount,'66,00');
  assert.throws(()=>editValue(confirmed,e,'date','01/02/2027'),/já confirmadas/);
+});
+test('expense amount and installment total stay separate through schedule rounding',()=>{
+ const plan=entry({mode:'Parcelada',date:'31/01/2027',finalDate:'2027-03-31',amount:'100,00',monthlyInstallment:'33,00'});
+ assert.deepEqual(expenseTableAmounts(plan,'2027-01'),{value:3300,total:10000});
+ assert.deepEqual(expenseTableAmounts(plan,'2027-03'),{value:3400,total:10000});
+ assert.deepEqual(expenseTableAmounts(plan,'2027-04'),{value:null,total:10000});
+ assert.deepEqual(expenseTableAmounts(entry({mode:'Avulsa',amount:'25,00'}),'2027-01'),{value:2500,total:null});
+ assert.deepEqual(expenseTableAmounts(entry({mode:'Fixa',amount:'25,00'}),'2027-01'),{value:2500,total:null});
 });
 test('installment overview follows the actual day independently of the selected month',()=>{
  const p=profile();
