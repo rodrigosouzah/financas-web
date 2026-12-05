@@ -125,7 +125,7 @@ export default function FinanceApp(){
  const sharedInviteInput=useRef<HTMLInputElement>(null);
  const [shareRequest,setShareRequest]=useState<{profileId:string;entry:Entry}|null>(null);
  useEffect(()=>{if(page!=='expenses'||expenseTab!=='Compartilhadas')setShareRequest(null);},[page,expenseTab]);
- const shared=useSharedExpenses(app.approval==='approved'?app.identity?.userId:undefined);
+ const shared=useSharedExpenses(app.approval==='approved'?app.identity?.userId:undefined,active?.month);
  const openShared=()=>{
   setShareRequest(null);
   setPage('expenses');setExpenseTab('Compartilhadas');setInvoice(null);setDay(null);setBillFilter(null);setAccountFilter(null);setQuery('');
@@ -240,7 +240,7 @@ export default function FinanceApp(){
  const saveProfile=async(name:string,password:string,editing?:Profile)=>{const clean=name.trim();if(!clean||clean.length>80)throw new Error('Informe um nome de até 80 caracteres.');if(app.state.profiles.some(p=>p.id!==editing?.id&&normalize(p.name)===normalize(clean)))throw new Error('Já existe um perfil com este nome.');const p=editing?{...editing,name:clean}:newProfile(clean);if(password)p.password=await createPassword(password);app.change(s=>({...s,profiles:editing?s.profiles.map(x=>x.id===p.id?p:x):[...s.profiles,p],activeId:p.id}));setUnlocked(p.id);setDialog(null);};
  const outgoingSharedIds=useMemo(()=>active?sharedExpenseDisplayIds(active,shared.data.bills):new Set<string>(),[active,shared.data.bills]);
  const incomingRows=useMemo(()=>active&&!invoice&&day===null&&!billFilter&&!accountFilter
-  ?receivedExpenseRows(shared.data.bills,expenseTab,query,active.entries):[],
+  ?receivedExpenseRows(shared.data.bills,expenseTab,query,active.entries,active.month):[],
   [active,shared.data.bills,expenseTab,query,invoice,day,billFilter,accountFilter]);
  const pending=active?pendingSummary(active):{total:0,ready:0,invalid:0};
  const expensePending=active?pendingSummary(active,'expense'):pending;

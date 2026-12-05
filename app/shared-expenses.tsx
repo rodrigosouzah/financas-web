@@ -53,6 +53,7 @@ export function SharedExpenses({data,profile,submit,error:loadError,flush,invite
   const last=mode==='Parcelada'&&end!==null&&end-first<36?end:first;
   return {first:monthString(first),last:monthString(last)};
  });
+ const [recurs,setRecurs]=useState(true);
  const [mode,setMode]=useState<SplitMode>('half');
  const [payer,setPayer]=useState<ConnectionPayer>('owner');
  const [portion,setPortion]=useState('');
@@ -71,13 +72,15 @@ export function SharedExpenses({data,profile,submit,error:loadError,flush,invite
  const options=data.connections.filter(connection=>connection.state==='accepted');
  const other=options.find(connection=>connection.id===connectionId)?.name??'A outra pessoa';
  const expenseOptions=profile.entries.filter(entry=>entry.kind==='expense'&&entry.posted&&!entry.ignored);
+ const fixed=expenseOptions.find(entry=>entry.id===entryId)?.values.mode==='Fixa';
+ const ongoing=fixed&&recurs;
  const ownerBills=data.bills.filter(bill=>(bill.ownProfileId===null||bill.ownProfileId===profile.id)&&(bill.state!=='cancelled'||bill.lines.some(line=>line.paidAt)));
  const pendingInviteCount=data.connections.filter(connection=>connection.incoming&&connection.state==='pending').length;
  const invitePending=data.connections.filter(connection=>connection.state==='pending');
  let estimate:ReturnType<typeof buildSharedSchedule>|null=null;
  let estimateError='';
  if(composing&&entryId){
-  try{estimate=buildSharedSchedule(profile,entryId,first,last,mode,portion,leadDays===''?NaN:Number(leadDays));}
+  try{estimate=buildSharedSchedule(profile,entryId,first,ongoing?first:last,mode,portion,leadDays===''?NaN:Number(leadDays));}
   catch(error){estimateError=(error as Error).message;}
  }
  async function run(input:Record<string,unknown>,success:string,after?:()=>void){
@@ -97,7 +100,7 @@ export function SharedExpenses({data,profile,submit,error:loadError,flush,invite
  function share(event:FormEvent<HTMLFormElement>){
   event.preventDefault();
   if(!estimate)return;
-  void run({action:'share',connectionId,profileId:profile.id,entryId,first,last,mode,portion,leadDays,payer},'Despesa compartilhada. Já está disponível para a outra pessoa.',()=>{setComposing(false);setEntryId('');setPayer('owner');});
+  void run({action:'share',connectionId,profileId:profile.id,entryId,first,last:ongoing?first:last,mode,portion,leadDays,payer,recurs:ongoing},'Despesa compartilhada. Já está disponível para a outra pessoa.',()=>{setComposing(false);setEntryId('');setPayer('owner');setRecurs(true);});
  }
 
  return <section className="shared-area" aria-label="Despesas compartilhadas">
@@ -142,13 +145,14 @@ export function SharedExpenses({data,profile,submit,error:loadError,flush,invite
      <label className="field"><span>Pessoa</span><select ref={sharePersonInput} required value={connectionId} onChange={event=>setConnectionId(event.target.value)}><option value="">Selecione</option>{options.map(connection=><option key={connection.id} value={connection.id}>{connection.name}</option>)}</select></label>
      <label className="field"><span>Despesa salva neste perfil</span><select required value={entryId} onChange={event=>setEntryId(event.target.value)}><option value="">Selecione</option>{expenseOptions.map(entry=><option key={entry.id} value={entry.id}>{entry.values.description} · {displayDate(entry.values.date)}</option>)}</select></label>
      <label className="field"><span>Primeiro mês</span><input required type="month" value={first} onChange={event=>setPeriod({first:event.target.value,last:event.target.value>last?event.target.value:last})}/></label>
-     <label className="field"><span>Último mês</span><input required type="month" min={first} value={last} onChange={event=>setPeriod({first,last:event.target.value})}/></label>
+     {!ongoing&&<label className="field"><span>Último mês</span><input required type="month" min={first} value={last} onChange={event=>setPeriod({first,last:event.target.value})}/></label>}
+     {fixed&&<label className="checkbox"><input type="checkbox" checked={recurs} onChange={event=>setRecurs(event.target.checked)}/>Repetir enquanto a despesa estiver ativa</label>}
      <PayerField payer={payer} other={other} onChange={setPayer}/>
      <label className="field"><span>{payer==='owner'?'Parte a receber':'Parte a enviar'}</span><select value={mode} onChange={event=>setMode(event.target.value as SplitMode)}><option value="half">50% (meio a meio)</option><option value="full">100%</option><option value="percent">Outro percentual</option><option value="amount">Valor por mês</option></select></label>
      {['percent','amount'].includes(mode)&&<label className="field"><span>{mode==='percent'?'Percentual (%)':'Valor de cada mês'}</span><input required inputMode="decimal" value={portion} onChange={event=>setPortion(event.target.value)}/></label>}
      <label className="field"><span>Dias antes do vencimento para enviar</span><input type="number" required min={0} max={30} value={leadDays} onChange={event=>setLeadDays(event.target.value)}/></label>
     </div>
-    {estimate&&<p className="form-note">{estimate.lines.length} pagamento(s) · {payer==='owner'?'A receber de '+other:'A enviar para '+other}: <strong>{money(estimate.lines.reduce((sum,line)=>sum+line.share,0),estimate.currency)}</strong></p>}
+    {estimate&&<p className="form-note">{ongoing?'Todo mês':estimate.lines.length+' pagamento(s)'} · {payer==='owner'?'A receber de '+other:'A enviar para '+other}: <strong>{money(estimate.lines.reduce((sum,line)=>sum+line.share,0),estimate.currency)}</strong></p>}
     {estimateError&&<p className="negative small">{estimateError}</p>}
     <div className="toolbar-actions"><button type="button" className="button" onClick={()=>setComposing(false)}>Cancelar</button><button className="button primary" disabled={busy||!estimate||!connectionId}>Compartilhar</button></div>
    </form>}

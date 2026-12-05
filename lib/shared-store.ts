@@ -1,6 +1,6 @@
 import {initializeOwnerLinks} from './unify-owner.ts';
 import {buildSharedSchedule,connectionAppearance,inviteEmail,projectSharedLine,sharedPaymentVersion,type ConnectionPayer,type SharedData,type SharedNotice,type SharedBill,type SharedLine,type SharedTerms,type SplitMode} from './shared-expenses.ts';
-import {isoDate,parseMoney,registeredExpenseIds,removeExpenseEntries,validateWorkspace,type Workspace} from './finance.ts';
+import {currentMonth,isoDate,monthIndex,monthString,parseMoney,registeredExpenseIds,removeExpenseEntries,validateWorkspace,type Profile,type Workspace} from './finance.ts';
 
 export interface SharedIdentity {userId:string;email:string;displayName:string}
 
@@ -92,8 +92,16 @@ type BillRow={
 
 type WorkspaceRow={user_id:string;revision:number;payload:string};
 type EditRow={share:number;transfer_date:string};
+type SharedReadOptions={month?:string; versions?:Map<string,number>; edits?:Map<string,EditRow>; projected?:Set<string>};
 
-export async function readShared(db:D1Database,user:SharedIdentity,versions?:Map<string,number>,edits?:Map<string,EditRow>):Promise<SharedData>{
+// Existing fixed agreements gain future occurrences without inventing historical debt.
+const LEGACY_FIXED_PROJECTION_START=monthIndex('2026-12')!;
+
+function sharedMonth(value:unknown){
+ return typeof value==='string'&&/^\d{4}-\d{2}$/.test(value)&&value>='1900-01'&&value<='2200-12'&&monthIndex(value)!==null?value:undefined;
+}
+
+export async function readShared(db:D1Database,user:SharedIdentity,{month,versions,edits,projected}:SharedReadOptions={}):Promise<SharedData>{
  const email=user.email?inviteEmail(user.email):'';
  const connections=await db.prepare(`SELECT * FROM finance_share_connections WHERE inviter=? OR invitee=?
   OR (state='pending' AND invited_email=? AND ?<>'') ORDER BY updated_at DESC`)
@@ -123,11 +131,22 @@ export async function readShared(db:D1Database,user:SharedIdentity,versions?:Map
   return [row.user_id,validateWorkspace(JSON.parse(row.payload))];
  }));
  const bills=new Map<string,SharedBill>();
+ const activeSchedules=new Map<string,{row:BillRow; profile:Profile; original:SharedLine; terms?:SharedTerms}>();
+ const storedMonths=new Map<string,Set<string>>();
+ const coveredDueMonths=new Map<string,Set<string>>();
  for(const row of rows.results){
   const profile=workspaces.get(row.owner)?.profiles.find(p=>p.id===row.profile);
   const original:SharedLine={month:row.month,billDay:row.bill_day,transferDate:row.transfer_date,total:row.total,share:row.share,paidAt:row.paid_at};
   const live=row.state==='accepted'||row.state==='pending';
   const terms=row.terms?JSON.parse(row.terms) as SharedTerms:undefined;
+  const key=JSON.stringify([row.owner,row.profile,row.entry]);
+  const months=storedMonths.get(row.id)??new Set<string>();
+  months.add(row.month);
+  storedMonths.set(row.id,months);
+  if(months.size===1&&live&&profile){
+   const previous=activeSchedules.get(key);
+   if(!previous||row.month>previous.row.month||row.month===previous.row.month&&row.created_at>previous.row.created_at)activeSchedules.set(key,{row,profile,original,terms});
+  }
   const line=row.paid_at
    ? {...(row.snapshot?JSON.parse(row.snapshot) as SharedLine:original),sourceMonth:row.month,paidAt:row.paid_at}
    : live&&profile
@@ -153,6 +172,37 @@ export async function readShared(db:D1Database,user:SharedIdentity,versions?:Map
    bills.set(row.id,bill);
   }
   if(line&&(row.state!=='cancelled'||line.paidAt))bill.lines.push(line);
+  if(line&&live){
+   const covered=coveredDueMonths.get(key)??new Set<string>();
+   covered.add(line.month);
+   coveredDueMonths.set(key,covered);
+  }
+ }
+ const current=monthIndex(currentMonth())!;
+ const selected=monthIndex(sharedMonth(month)??currentMonth())!;
+ for(const [key,{row,profile,original,terms}] of activeSchedules){
+  const bill=bills.get(row.id)!;
+  if(bill.expenseMode!=='Fixa'||terms?.recurs===false)continue;
+  const first=monthIndex(row.month)!;
+  const anchor=terms?.startMonth;
+  const start=terms?.recurs===true?Number.NEGATIVE_INFINITY:LEGACY_FIXED_PROJECTION_START;
+  const entry=profile.entries.find(entry=>entry.id===row.entry)!;
+  const offset=anchor==null?0:(monthIndex(entry.values.date)??anchor)-anchor;
+  const months=storedMonths.get(row.id)!;
+  // Include nearby transfer dates and the requested month, even beyond the normal forecast.
+  const dueMonths=new Set(Array.from({length:49},(_,index)=>current-36+index));
+  for(let delta=-1;delta<=1;delta++)dueMonths.add(selected+delta);
+  for(const dueMonth of dueMonths){
+   const sourceIndex=dueMonth-offset;
+   if(sourceIndex<first||dueMonth<start)continue;
+   const sourceMonth=monthString(sourceIndex);
+   if(months.has(sourceMonth)||!sharedMonth(sourceMonth)||coveredDueMonths.get(key)?.has(monthString(dueMonth)))continue;
+   const line=projectSharedLine(profile,row.entry,original,terms?.mode?terms:undefined,sourceMonth);
+   if(!line)continue;
+   projected?.add(row.id+':'+sourceMonth);
+   bill.lines.push(line);
+  }
+  bill.lines.sort((a,b)=>(a.sourceMonth??a.month).localeCompare(b.sourceMonth??b.month));
  }
  const notices=await db.prepare('SELECT id,kind,title FROM finance_shared_notices WHERE recipient=? ORDER BY id DESC LIMIT 100')
   .bind(user.userId).all<SharedNotice>();
@@ -337,6 +387,8 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
   const leadDays=input.leadDays;
   if((typeof leadDays!=='number'&&typeof leadDays!=='string')||!/^\d{1,2}$/.test(String(leadDays)))throw Error('Informe os dias de antecedência.');
   const payer=connectionPayer(input.payer??'owner');
+  const fixed=p.entries.find(entry=>entry.id===entryId)?.values.mode==='Fixa';
+  const recurs=fixed&&input.recurs===true;
   const proposal=buildSharedSchedule(p,entryId,field(input,'first',7),field(input,'last',7),field(input,'mode',10) as SplitMode,field(input,'portion',32),Number(leadDays));
   const sharedId=crypto.randomUUID();
   const first=proposal.lines[0].month,last=proposal.lines.at(-1)!.month;
@@ -347,13 +399,18 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
    AND NOT EXISTS(SELECT 1 FROM finance_shared_bills b JOIN finance_shared_installments i ON i.bill=b.id
     WHERE b.owner=? AND b.profile=? AND b.entry=? AND b.state IN ('pending','accepted') AND i.month BETWEEN ? AND ?
      AND NOT EXISTS(SELECT 1 FROM finance_deleted_connections d WHERE d.connection=b.connection))
+   AND NOT EXISTS(SELECT 1 FROM finance_shared_bills b JOIN finance_shared_terms t ON t.bill=b.id
+     WHERE b.owner=? AND b.profile=? AND b.entry=? AND b.state IN ('pending','accepted')
+     AND json_extract(t.terms,'$.recurs')=1
+     AND NOT EXISTS(SELECT 1 FROM finance_deleted_connections d WHERE d.connection=b.connection)
+     AND (?=1 OR EXISTS(SELECT 1 FROM finance_shared_installments i WHERE i.bill=b.id AND i.month<=?)))
    RETURNING id`)
-   .bind(sharedId,actor,actor,profileId,entryId,proposal.title,proposal.currency,now,now,link,actor,actor,actor,privateData.revision,actor,profileId,entryId,first,last);
+   .bind(sharedId,actor,actor,profileId,entryId,proposal.title,proposal.currency,now,now,link,actor,actor,actor,privateData.revision,actor,profileId,entryId,first,last,actor,profileId,entryId,Number(recurs),last);
   const lines=proposal.lines.map(line=>db.prepare(`INSERT INTO finance_shared_installments (bill,month,bill_day,transfer_date,total,share)
    SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM finance_shared_bills WHERE id=?)`)
    .bind(sharedId,line.month,line.billDay,line.transferDate,line.total,line.share,sharedId));
   const terms=db.prepare(`INSERT INTO finance_shared_terms (bill,terms)
-   SELECT id,? FROM finance_shared_bills WHERE id=?`).bind(JSON.stringify({...proposal.terms,payer}),sharedId);
+   SELECT id,? FROM finance_shared_bills WHERE id=?`).bind(JSON.stringify({...proposal.terms,payer,...(fixed?{recurs}:{})}),sharedId);
   const [created]=await db.batch([create,terms,...lines]);
   if(!created.results.length)throw Error('A conexão precisa estar ativa. Atualize o perfil e confira se a despesa já foi compartilhada nesse período.');
   return;
@@ -389,7 +446,8 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
   const month=field(input,'month',7);
   const versions=new Map<string,number>();
   const edits=new Map<string,EditRow>();
-  const current=await readShared(db,user,versions,edits);
+  const projected=new Set<string>();
+  const current=await readShared(db,user,{month:sharedMonth(input.viewMonth)??month,versions,edits,projected});
   const paying=action==='markPaid';
   const bill=current.bills.find(item=>item.id===id&&(!paying||item.owes)&&item.state==='accepted');
   const line=bill?.lines.find(item=>(item.sourceMonth??item.month)===month);
@@ -405,6 +463,15 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
    OR EXISTS(SELECT 1 FROM finance_shared_edits WHERE bill=? AND month=? AND share=? AND transfer_date=?))
    AND COALESCE((SELECT json_extract(terms,'$.payer') FROM finance_shared_terms WHERE bill=?),'owner')=?`;
   const editBindings=[previous?.share??null,id,month,id,month,previous?.share??null,previous?.transfer_date??null,id,bill.connectionPayer??'owner'];
+  const materialize=projected.has(id+':'+month)?[db.prepare(`INSERT INTO finance_shared_installments
+   (bill,month,bill_day,transfer_date,total,share)
+   SELECT b.id,?,?,?,?,? FROM finance_shared_bills b
+   WHERE b.id=? AND b.state='accepted' AND (b.owner=? OR b.debtor=?)
+    AND EXISTS(SELECT 1 FROM finance_share_connections c WHERE c.id=b.connection AND c.state='accepted')
+    AND NOT EXISTS(SELECT 1 FROM finance_deleted_connections d WHERE d.connection=b.connection)
+    AND EXISTS(SELECT 1 FROM finance_workspaces WHERE user_id=? AND revision=?) ${editGuard}
+   ON CONFLICT DO NOTHING`).bind(month,line.billDay,line.transferDate,line.total,line.share,
+    id,actor,actor,owner.owner,revision,...editBindings)]:[];
   if(!paying){
    const share=parseMoney(field(input,'share',32));
    const date=field(input,'date',10);
@@ -421,8 +488,8 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
    const notify=db.prepare(`INSERT INTO finance_shared_notices(recipient,kind,title)
     SELECT CASE WHEN owner=? THEN debtor ELSE owner END,'edited',? FROM finance_shared_bills
     WHERE id=? AND changes()=1`).bind(actor,bill.title,id);
-   const [result]=await db.batch([update,notify]);
-   if(!result.results.length)throw Error(conflict);
+   const results=await db.batch([...materialize,update,notify]);
+   if(!results[materialize.length].results.length)throw Error(conflict);
    return;
   }
   const mark=db.prepare(`UPDATE finance_shared_installments SET paid_at=?
@@ -434,9 +501,9 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
   const snapshot=db.prepare(`INSERT INTO finance_shared_receipts(bill,month,snapshot)
    SELECT bill,month,? FROM finance_shared_installments WHERE bill=? AND month=? AND paid_at=?
    ON CONFLICT DO NOTHING`).bind(JSON.stringify(line),id,month,now);
-  const [marked]=await db.batch([mark,snapshot]);
+  const marked=(await db.batch([...materialize,mark,snapshot]))[materialize.length];
   if(!marked.results.length){
-   const latest=await readShared(db,user);
+   const latest=await readShared(db,user,{month:sharedMonth(input.viewMonth)??month});
    if(!latest.bills.find(item=>item.id===id&&item.owes)?.lines.find(item=>(item.sourceMonth??item.month)===month&&item.paidAt))throw Error(conflict);
   }
   return;

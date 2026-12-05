@@ -78,7 +78,7 @@ export interface ReceivedExpenseRow {
 }
 
 /** One display row per shared payment. These rows never enter the recipient's ledger. */
-export function receivedExpenseRows(bills:SharedBill[],tab:string,query:string,existing:Entry[]):ReceivedExpenseRow[]{
+export function receivedExpenseRows(bills:SharedBill[],tab:string,query:string,existing:Entry[],selectedMonth?:string):ReceivedExpenseRow[]{
  const mode=({Avulsas:'Avulsa',Fixas:'Fixa',Parceladas:'Parcelada'} as const)[tab as 'Avulsas'|'Fixas'|'Parceladas'];
  if(!mode&&tab!=='Todas'&&tab!=='Compartilhadas')return [];
  const used=new Set(existing.map(entry=>entry.id));
@@ -91,6 +91,7 @@ export function receivedExpenseRows(bills:SharedBill[],tab:string,query:string,e
   if(search&&!normalize([bill.title,bill.person,bill.expenseType??''].join(' ')).includes(search))continue;
   for(const line of bill.lines){
    if(bill.state==='cancelled'&&!line.paidAt)continue;
+   if(expenseMode==='Fixa'&&selectedMonth&&line.month!==selectedMonth&&line.transferDate.slice(0,7)!==selectedMonth)continue;
    let id='received:'+bill.id+':'+(line.sourceMonth??line.month);
    while(used.has(id))id='received:'+id;
    used.add(id);
@@ -115,7 +116,7 @@ export function receivedExpenseDate(bill:SharedBill,line:SharedLine){
 }
 
 export type ConnectionPayer = 'owner'|'other';
-export interface SharedTerms {mode:SplitMode;portion:number;leadDays:number;startMonth:number|null;payer?:ConnectionPayer}
+export interface SharedTerms {mode:SplitMode;portion:number;leadDays:number;startMonth:number|null;payer?:ConnectionPayer;recurs?:boolean}
 
 function transferDate(month:string,billDay:number,leadDays:number){
  const date=dateParts(month+'-'+String(billDay).padStart(2,'0'))!;
@@ -126,19 +127,19 @@ function splitShare(total:number,mode:SplitMode,portion:number){
  return mode==='half'?Math.floor((total+1)/2):mode==='full'?total:mode==='amount'?portion:Math.round(total*portion/10000);
 }
 
-export function projectSharedLine(p:Profile,entryId:string,line:ShareLine,terms?:SharedTerms){
+export function projectSharedLine(p:Profile,entryId:string,line:ShareLine,terms?:SharedTerms,sourceMonth=line.month){
  const entry=p.entries.find(row=>row.id===entryId&&row.kind==='expense');
  if(!entry)return null;
- const month=monthIndex(line.month)!;
+ const month=monthIndex(sourceMonth)!;
  const start=monthIndex(entry.values.date);
- const due=terms?.startMonth!=null&&start!==null?monthString(month+start-terms.startMonth):line.month;
+ const due=terms?.startMonth!=null&&start!==null?monthString(month+start-terms.startMonth):sourceMonth;
  const charge=charges({...p,entries:[entry]},due)[0];
  if(!charge)return null;
  const originalDate=transferDate(line.month,line.billDay,0);
  const lead=terms?.leadDays??Math.round((Date.parse(originalDate)-Date.parse(line.transferDate))/86400000);
  const share=Math.min(charge.amount,terms?splitShare(charge.amount,terms.mode,terms.portion):Math.round(charge.amount*line.share/line.total));
  if(share<1)return null;
- return {sourceMonth:line.month,month:due,billDay:charge.day,transferDate:transferDate(due,charge.day,lead),
+ return {sourceMonth,month:due,billDay:charge.day,transferDate:transferDate(due,charge.day,lead),
   total:charge.amount,share,currency:charge.currency,paidAt:null};
 }
 

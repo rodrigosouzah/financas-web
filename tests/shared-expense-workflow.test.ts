@@ -6,23 +6,27 @@ import {initializeShared,readShared,saveSharedWorkspace,writeShared} from '../li
 import {accountMonthFlow} from '../lib/direct-bills.ts';
 import {expenseColorTint,paymentShares,receivedExpenseRows,sharedExpenseDisplayIds,sharedLineVersion,sharedPaymentsToSend,sharedPaymentVersion,reimbursementsToReceive} from '../lib/shared-expenses.ts';
 
+function sharedTestDatabase(sql:DatabaseSync):D1Database{
+ function prepare(query:string,values:unknown[]=[]):any{
+  return {
+   bind:(...args:unknown[])=>prepare(query,args),
+   execute:()=>{const statement=sql.prepare(query);return statement.columns().length?{results:statement.all(...values as any[])}:{success:true,...statement.run(...values as any[])};},
+   run:async()=>({success:true,...sql.prepare(query).run(...values as any[])}),
+   first:async()=>sql.prepare(query).get(...values as any[])??null,
+   all:async()=>({results:sql.prepare(query).all(...values as any[])}),
+  };
+ }
+ return {prepare,batch:async(stmts:any[])=>{
+  sql.exec('BEGIN');
+  try{const results=stmts.map(stmt=>stmt.execute());sql.exec('COMMIT');return results;}
+  catch(error){sql.exec('ROLLBACK');throw error;}
+ }} as unknown as D1Database;
+}
+
 test('approved connection receives expenses, edits and row deletion without an additional approval',async()=>{
  const sql=new DatabaseSync(':memory:');
  try{
-  function prepare(query:string,values:unknown[]=[]):any{
-   return {
-    bind:(...args:unknown[])=>prepare(query,args),
-    execute:()=>{const statement=sql.prepare(query);return statement.columns().length?{results:statement.all(...values as any[])}:{success:true,...statement.run(...values as any[])};},
-    run:async()=>({success:true,...sql.prepare(query).run(...values as any[])}),
-    first:async()=>sql.prepare(query).get(...values as any[])??null,
-    all:async()=>({results:sql.prepare(query).all(...values as any[])}),
-   };
-  }
-  const db:any={prepare,batch:async(stmts:any[])=>{
-   sql.exec('BEGIN');
-   try{const results=stmts.map(stmt=>stmt.execute());sql.exec('COMMIT');return results;}
-   catch(error){sql.exec('ROLLBACK');throw error;}
-  }};
+  const db=sharedTestDatabase(sql);
   sql.exec('CREATE TABLE finance_workspaces(user_id TEXT PRIMARY KEY,revision INTEGER,payload TEXT,updated_at TEXT)');
   await initializeShared(db);
   const a={userId:'owner',email:'owner@example.invalid',displayName:'Owner'};
@@ -199,5 +203,62 @@ test('approved connection receives expenses, edits and row deletion without an a
   assert.equal(sharedPaymentsToSend([afterPayment],'2027-01',p.id).totals.EUR,300);
   await assert.rejects(()=>writeShared(db,a,direction),/antes de registrar/);
   assert.deepEqual(JSON.parse(String(sql.prepare('SELECT payload FROM finance_workspaces WHERE user_id=?').get(a.userId)?.payload)),remaining);
+ }finally{sql.close();}
+});
+
+test('fixed shares continue for both people and preserve edits and receipts in projected months',async()=>{
+ const sql=new DatabaseSync(':memory:');
+ try{
+  const db=sharedTestDatabase(sql);
+  sql.exec('CREATE TABLE finance_workspaces(user_id TEXT PRIMARY KEY,revision INTEGER,payload TEXT,updated_at TEXT)');
+  await initializeShared(db);
+  const a={userId:'example-owner',email:'owner@example.invalid',displayName:'Example owner'};
+  const b={userId:'example-guest',email:'guest@example.invalid',displayName:'Example guest'};
+  const p=newProfile('Example');
+  p.month='2027-02';
+  const fixed={id:'fixed',kind:'expense' as const,posted:true,values:{...emptyValues(),description:'Example fixed expense',mode:'Fixa',date:'2026-12-09',amount:'120,00'}};
+  p.entries=[fixed,{...fixed,id:'one-month'},{...fixed,id:'ongoing'}];
+  const state:Workspace={schemaVersion:1,profiles:[p],activeId:p.id};
+  await saveSharedWorkspace(db,a.userId,0,state,'2026-12-01');
+  await writeShared(db,a,{action:'invite',email:b.email,alias:'',color:'#1847A8'});
+  const connection=(await readShared(db,b)).connections[0].id;
+  await writeShared(db,b,{action:'acceptInvite',id:connection});
+  const share={action:'share',connectionId:connection,profileId:p.id,entryId:'fixed',first:'2026-12',last:'2026-12',mode:'half',portion:'',leadDays:0};
+  await writeShared(db,a,share);
+  // A legacy agreement had no recurs flag.
+  sql.exec("UPDATE finance_shared_terms SET terms=json_remove(terms,'$.recurs')");
+  await writeShared(db,a,{...share,entryId:'one-month',recurs:false});
+  await writeShared(db,a,{...share,entryId:'ongoing',recurs:true});
+  await assert.rejects(()=>writeShared(db,a,{...share,entryId:'ongoing',first:'2027-02',last:'2027-02'}));
+  const month='2027-02';
+  const owner=await readShared(db,a,{month});
+  const guest=await readShared(db,b,{month});
+  const bill=owner.bills.find(item=>item.ownEntryId==='fixed')!;
+  const line=bill.lines.find(item=>item.month===month)!;
+  assert.equal(line.transferDate,'2027-02-09');
+  assert.equal(line.share,6000);
+  assert.deepEqual(paymentShares(p,owner.bills,charges(p)).map(item=>[item.amount,item.color]),[[12000,'#1847A8']]);
+  assert.equal(sharedPaymentsToSend(guest.bills,month,p.id).totals.EUR,12000);
+  assert.equal(receivedExpenseRows(guest.bills,'Fixas','',[],month).length,2);
+  assert.equal(owner.bills.find(item=>item.ownEntryId==='one-month')!.lines.length,1);
+  assert.equal((await readShared(db,b,{month:'2032-10'})).bills.find(item=>item.id===bill.id)!.lines.find(item=>item.month==='2032-10')!.share,6000);
+  assert.equal((sql.prepare('SELECT count(*) AS count FROM finance_shared_installments').get() as any).count,3);
+  const change={id:bill.id,month,viewMonth:month,version:sharedPaymentVersion(bill,line)};
+  await writeShared(db,b,{action:'editLine',...change,share:'54,00',date:'2027-02-07'});
+  const edited=(await readShared(db,b,{month})).bills.find(item=>item.id===bill.id)!;
+  const revised=edited.lines.find(item=>item.month===month)!;
+  assert.deepEqual([revised.share,revised.transferDate],[5400,'2027-02-07']);
+  const paid={action:'markPaid',...change,version:sharedPaymentVersion(edited,revised)};
+  await writeShared(db,b,paid);
+  await writeShared(db,b,paid);
+  const after=(await readShared(db,a,{month})).bills.find(item=>item.id===bill.id)!;
+  assert.equal(after.lines.filter(item=>item.month===month).length,1);
+  assert.equal(after.lines.find(item=>item.month===month)!.share,5400);
+  assert.ok(after.lines.find(item=>item.month===month)!.paidAt);
+  p.entries[0].values.finalDate='2027-02-28';
+  await saveSharedWorkspace(db,a.userId,1,state,'2027-02-25');
+  const ended=(await readShared(db,a,{month:'2027-03'})).bills.find(item=>item.id===bill.id)!;
+  assert.equal(ended.lines.some(item=>item.month==='2027-03'),false);
+  assert.equal(ended.lines.find(item=>item.month===month)!.share,5400);
  }finally{sql.close();}
 });
