@@ -39,7 +39,7 @@ export function SharedExpenses({data,profile,submit,error:loadError,flush,invite
  const first=period?.first??profile.month,last=period?.last??profile.month;
  const options=data.connections.filter(connection=>connection.state==='accepted');
  const expenseOptions=profile.entries.filter(entry=>entry.kind==='expense'&&entry.posted&&!entry.ignored);
- const ownerBills=data.bills.filter(bill=>bill.owes||bill.ownProfileId===profile.id);
+ const ownerBills=data.bills.filter(bill=>(bill.owes||bill.ownProfileId===profile.id)&&(bill.state!=='cancelled'||bill.lines.some(line=>line.paidAt)));
  const pendingInviteCount=data.connections.filter(connection=>connection.incoming&&connection.state==='pending').length;
  const invitePending=data.connections.filter(connection=>connection.state==='pending');
  let estimate:ReturnType<typeof buildSharedSchedule>|null=null;
@@ -65,7 +65,7 @@ export function SharedExpenses({data,profile,submit,error:loadError,flush,invite
  function share(event:FormEvent<HTMLFormElement>){
   event.preventDefault();
   if(!estimate)return;
-  void run({action:'share',connectionId,profileId:profile.id,entryId,first,last,mode,portion,leadDays},'Proposta enviada.',()=>{setComposing(false);setEntryId('');});
+  void run({action:'share',connectionId,profileId:profile.id,entryId,first,last,mode,portion,leadDays},'Despesa compartilhada. Já está disponível para a outra pessoa.',()=>{setComposing(false);setEntryId('');});
  }
 
  return <section className="shared-area" aria-label="Despesas compartilhadas">
@@ -117,7 +117,7 @@ export function SharedExpenses({data,profile,submit,error:loadError,flush,invite
     </div>
     {estimate&&<p className="form-note">{estimate.lines.length} pagamento(s) · Total da parte: <strong>{money(estimate.lines.reduce((sum,line)=>sum+line.share,0),estimate.currency)}</strong></p>}
     {estimateError&&<p className="negative small">{estimateError}</p>}
-    <div className="toolbar-actions"><button type="button" className="button" onClick={()=>setComposing(false)}>Cancelar</button><button className="button primary" disabled={busy||!estimate||!connectionId}>Enviar proposta</button></div>
+    <div className="toolbar-actions"><button type="button" className="button" onClick={()=>setComposing(false)}>Cancelar</button><button className="button primary" disabled={busy||!estimate||!connectionId}>Compartilhar</button></div>
    </form>}
    <div className="shared-bills">
     {ownerBills.length?ownerBills.map(bill=><SharedBillRow key={bill.id} bill={bill} busy={busy} month={profile.month} canEdit={options.some(connection=>connection.id===bill.connectionId)} run={run}/>):<p className="muted small">As despesas que vocês compartilharem aparecerão aqui.</p>}

@@ -409,3 +409,6 @@
 .entry-table td.expense-payment-source {
  border-inline-start: 4px solid var(--expense-payment-accent);
 }
+
+.entry-table .row-delete { display: inline-flex; opacity: .65; }
+.entry-table .row-delete:hover, .entry-table .row-delete:focus-visible { opacity: 1; }

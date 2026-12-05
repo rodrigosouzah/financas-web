@@ -1,5 +1,5 @@
 import {initializeOwnerLinks} from './unify-owner.ts';
-import {buildSharedSchedule,connectionAppearance,inviteEmail,projectSharedLine,sharedLineVersion,type SharedData,type SharedBill,type SharedLine,type SharedTerms,type SplitMode} from './shared-expenses.ts';
+import {buildSharedSchedule,connectionAppearance,inviteEmail,projectSharedLine,sharedLineVersion,type SharedData,type SharedNotice,type SharedBill,type SharedLine,type SharedTerms,type SplitMode} from './shared-expenses.ts';
 import {isoDate,parseMoney,registeredExpenseIds,removeExpenseEntries,validateWorkspace,type Workspace} from './finance.ts';
 
 export interface SharedIdentity {userId:string;email:string;displayName:string}
@@ -36,6 +36,42 @@ const TABLES=[
   PRIMARY KEY(bill,month))`,
  `CREATE TABLE IF NOT EXISTS finance_deleted_connections (
   connection TEXT PRIMARY KEY, request_id TEXT NOT NULL)`,
+ `CREATE TABLE IF NOT EXISTS finance_shared_notices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL)`,
+ `CREATE INDEX IF NOT EXISTS finance_shared_notice_recipient ON finance_shared_notices(recipient,id DESC)`,
+ `CREATE TRIGGER IF NOT EXISTS finance_shared_notice_workspace_edit AFTER UPDATE OF payload ON finance_workspaces
+  WHEN OLD.payload<>NEW.payload
+  BEGIN
+   INSERT INTO finance_shared_notices(recipient,kind,title)
+   SELECT b.debtor,'edited',substr(COALESCE(json_extract(currentEntry.value,'$.values.description'), b.title),1,200)
+   FROM finance_shared_bills b
+   JOIN json_each(OLD.payload,'$.profiles') previousProfile ON json_extract(previousProfile.value,'$.id')=b.profile
+   JOIN json_each(NEW.payload,'$.profiles') currentProfile ON json_extract(currentProfile.value,'$.id')=b.profile
+   JOIN json_each(previousProfile.value,'$.entries') previousEntry ON json_extract(previousEntry.value,'$.id')=b.entry
+   JOIN json_each(currentProfile.value,'$.entries') currentEntry ON json_extract(currentEntry.value,'$.id')=b.entry
+   WHERE b.owner=NEW.user_id AND b.state='accepted' AND previousEntry.value<>currentEntry.value
+    AND NOT EXISTS(SELECT 1 FROM finance_deleted_connections d WHERE d.connection=b.connection)
+   GROUP BY b.debtor,b.profile,b.entry;
+  END`,
+ `CREATE TRIGGER IF NOT EXISTS finance_shared_notice_new_bill AFTER INSERT ON finance_shared_bills
+  WHEN NEW.state='accepted'
+  BEGIN
+   INSERT INTO finance_shared_notices(recipient,kind,title) VALUES(NEW.debtor,'shared',NEW.title);
+  END`,
+ `CREATE TRIGGER IF NOT EXISTS finance_shared_notice_promoted_bill AFTER UPDATE OF state ON finance_shared_bills
+  WHEN OLD.state='pending' AND NEW.state='accepted'
+  BEGIN
+   INSERT INTO finance_shared_notices(recipient,kind,title) VALUES(NEW.debtor,'shared',NEW.title);
+  END`,
+ `CREATE TRIGGER IF NOT EXISTS finance_shared_notice_deleted_bill AFTER UPDATE OF state ON finance_shared_bills
+  WHEN OLD.state IN ('pending','accepted') AND NEW.state='cancelled'
+  BEGIN
+   INSERT INTO finance_shared_notices(recipient,kind,title) VALUES(NEW.debtor,'removed',NEW.title);
+  END`,
+ `UPDATE finance_shared_bills SET state='accepted' WHERE state='pending' AND EXISTS(
+   SELECT 1 FROM finance_share_connections c WHERE c.id=connection AND c.state='accepted')
+   AND NOT EXISTS(SELECT 1 FROM finance_deleted_connections d WHERE d.connection=finance_shared_bills.connection)`,
+
 ];
 const initialized=new WeakMap<D1Database,Promise<unknown>>();
 export async function initializeShared(db:D1Database){
@@ -110,9 +146,11 @@ export async function readShared(db:D1Database,user:SharedIdentity,versions?:Map
     state:row.state,ownEntryId:owes?null:row.entry,ownProfileId:owes?null:row.profile,createdAt:row.created_at,lines:[]};
    bills.set(row.id,bill);
   }
-  if(line)bill.lines.push(line);
+  if(line&&(row.state!=='cancelled'||line.paidAt))bill.lines.push(line);
  }
- return {connections:connections.results.map(row=>{
+ const notices=await db.prepare('SELECT id,kind,title FROM finance_shared_notices WHERE recipient=? ORDER BY id DESC LIMIT 100')
+  .bind(user.userId).all<SharedNotice>();
+ return {notices:notices.results,connections:connections.results.map(row=>{
   const incoming=row.inviter!==user.userId;
   const look=appearance.get(row.id);
   return {id:row.id,name:look?.alias||(incoming?row.inviter_name:row.invitee_name||row.invited_email),
@@ -137,7 +175,7 @@ export async function saveSharedWorkspace(db:D1Database,actor:string,revision:nu
   const remainingPeople=new Set(updated.people.map(person=>person.id));
   const protectedIds=registeredExpenseIds({...profile,people:profile.people.filter(person=>remainingPeople.has(person.id))});
   const remainingEntries=new Set(updated.entries.map(entry=>entry.id));
-  if([...protectedIds].some(id=>!remainingEntries.has(id)))throw Error('Existem despesas vinculadas a pessoas. Exclua a pessoa para remover essas despesas.');
+  if([...protectedIds].some(id=>!remainingEntries.has(id)))throw Error('Existem despesas vinculadas a pessoas. Use a lixeira da linha para remover uma despesa.');
  }
  // Test the current links and workspace revision in the same statement as the write.
  const row=await db.prepare(`UPDATE finance_workspaces SET revision=revision+1,payload=?,updated_at=?
@@ -152,7 +190,7 @@ export async function saveSharedWorkspace(db:D1Database,actor:string,revision:nu
   ) RETURNING revision`).bind(payload,updatedAt,actor,revision,actor,actor,payload).first<{revision:number}>();
  if(row)return row;
  const unchanged=await db.prepare('SELECT revision FROM finance_workspaces WHERE user_id=?').bind(actor).first<{revision:number}>();
- if(unchanged?.revision===revision)throw Error('Existem despesas compartilhadas nesta seleção. Exclua a pessoa em Compartilhadas para removê-las.');
+ if(unchanged?.revision===revision)throw Error('Existem despesas compartilhadas nesta seleção. Use a lixeira da linha para removê-las.');
  return null;
 }
 
@@ -165,7 +203,7 @@ const conflict='Não foi possível aplicar esta ação. Atualize a lista e confi
 export async function writeShared(db:D1Database,user:SharedIdentity,input:Record<string,unknown>){
  const now=new Date().toISOString();
  const action=input.action,actor=user.userId;
- const id=action==='invite'||action==='share'?'':field(input,'id');
+ const id=action==='invite'||action==='share'||action==='deleteExpense'?'':field(input,'id');
  const name=user.displayName.trim().slice(0,80)||'Usuário VR';
  if(action==='invite'){
   if(!user.email)throw Error('Use a sessão web com e-mail verificado para enviar convites.');
@@ -257,6 +295,28 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
   if(!closed.results.length)throw Error(conflict);
   return;
  }
+
+ if(action==='deleteExpense'){
+  const profileId=field(input,'profileId');
+  const entryId=field(input,'entryId');
+  await initializeOwnerLinks(db);
+  const found=await db.prepare('SELECT revision,payload FROM finance_workspaces WHERE user_id=?').bind(actor).first<WorkspaceRow>();
+  if(!found)throw Error(conflict);
+  const workspace=validateWorkspace(JSON.parse(found.payload));
+  const profile=workspace.profiles.find(item=>item.id===profileId);
+  if(!profile?.entries.some(entry=>entry.id===entryId&&entry.kind==='expense'))throw Error('Despesa não encontrada.');
+  const updated=removeExpenseEntries(profile,new Set([entryId]));
+  const payload=JSON.stringify({...workspace,profiles:workspace.profiles.map(item=>item.id===profileId?updated:item)});
+  const save=db.prepare(`UPDATE finance_workspaces SET revision=revision+1,payload=?,updated_at=?
+   WHERE user_id=? AND revision=? AND NOT EXISTS(SELECT 1 FROM finance_owner_link WHERE legacy_id=?)
+   RETURNING revision`).bind(payload,now,actor,found.revision,actor);
+  const close=db.prepare(`UPDATE finance_shared_bills SET state='cancelled',updated_at=?
+   WHERE changes()=1 AND owner=? AND profile=? AND entry=? AND state IN ('pending','accepted')`)
+   .bind(now,actor,profileId,entryId);
+  const [result]=await db.batch([save,close]);
+  if(!result.results.length)throw Error(conflict);
+  return;
+ }
  if(action==='share'){
   const link=field(input,'connectionId'),profileId=field(input,'profileId'),entryId=field(input,'entryId');
   const privateData=await db.prepare('SELECT revision,payload FROM finance_workspaces WHERE user_id=?').bind(actor).first<{revision:number;payload:string}>();
@@ -269,7 +329,7 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
   const sharedId=crypto.randomUUID();
   const first=proposal.lines[0].month,last=proposal.lines.at(-1)!.month;
   const create=db.prepare(`INSERT INTO finance_shared_bills (id,connection,owner,debtor,profile,entry,title,currency,state,created_at,updated_at)
-   SELECT ?,id,?,CASE WHEN inviter=? THEN invitee ELSE inviter END,?,?,?,?,'pending',?,?
+   SELECT ?,id,?,CASE WHEN inviter=? THEN invitee ELSE inviter END,?,?,?,?,'accepted',?,?
    FROM finance_share_connections WHERE id=? AND state='accepted' AND (inviter=? OR invitee=?)
    AND EXISTS(SELECT 1 FROM finance_workspaces WHERE user_id=? AND revision=?)
    AND NOT EXISTS(SELECT 1 FROM finance_shared_bills b JOIN finance_shared_installments i ON i.bill=b.id
@@ -318,15 +378,20 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
    const share=parseMoney(field(input,'share',32));
    const date=field(input,'date',10);
    if(share===null||share<1||share>line.total||!date||isoDate(date)!==date)throw Error('Informe uma data válida e um valor entre zero e o total da despesa.');
-   const update=await db.prepare(`INSERT INTO finance_shared_edits (bill,month,share,transfer_date)
+   if(share===line.share&&date===line.transferDate)return;
+   const update=db.prepare(`INSERT INTO finance_shared_edits (bill,month,share,transfer_date)
     SELECT i.bill,i.month,?,? FROM finance_shared_installments i JOIN finance_shared_bills b ON b.id=i.bill
     WHERE i.bill=? AND i.month=? AND i.paid_at IS NULL AND b.state='accepted' AND (b.owner=? OR b.debtor=?)
      AND EXISTS(SELECT 1 FROM finance_share_connections c WHERE c.id=b.connection AND c.state='accepted')
      AND NOT EXISTS(SELECT 1 FROM finance_deleted_connections d WHERE d.connection=b.connection)
      AND EXISTS(SELECT 1 FROM finance_workspaces WHERE user_id=? AND revision=?) ${editGuard}
     ON CONFLICT(bill,month) DO UPDATE SET share=excluded.share,transfer_date=excluded.transfer_date RETURNING bill`)
-    .bind(share,date,id,month,actor,actor,owner.owner,revision,...editBindings).first();
-   if(!update)throw Error(conflict);
+    .bind(share,date,id,month,actor,actor,owner.owner,revision,...editBindings);
+   const notify=db.prepare(`INSERT INTO finance_shared_notices(recipient,kind,title)
+    SELECT CASE WHEN owner=? THEN debtor ELSE owner END,'edited',? FROM finance_shared_bills
+    WHERE id=? AND changes()=1`).bind(actor,bill.title,id);
+   const [result]=await db.batch([update,notify]);
+   if(!result.results.length)throw Error(conflict);
    return;
   }
   const mark=db.prepare(`UPDATE finance_shared_installments SET paid_at=?

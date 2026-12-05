@@ -98,6 +98,26 @@ export default function FinanceApp(){
  },[profileMenu]);
  const profile=app.state.profiles.find(p=>p.id===app.state.activeId)??null;
  const active=profile&&(!profile.password||unlocked===profile.id)?profile:null;
+ const sectionKey=app.identity&&profile?'financas:section:'+app.identity.userId+':'+profile.id:null;
+ const [restoredSectionKey,setRestoredSectionKey]=useState<string|null>(null);
+ useEffect(()=>{
+  if(!sectionKey)return;
+  try{
+   const saved=JSON.parse(sessionStorage.getItem(sectionKey)??'null');
+   setPage(NAV.some(([id])=>id===saved?.page)?saved.page:'home');
+   setExpenseTab(['Todas','Avulsas','Fixas','Para revisar','Parceladas','Compartilhadas'].includes(saved?.expenseTab)?saved.expenseTab:'Todas');
+   setAccountView(saved?.accountView==='bills'?'bills':'accounts');
+   setSavingsView(saved?.savingsView==='suggestions'?'suggestions':'goals');
+  }catch{
+   setPage('home');setExpenseTab('Todas');setAccountView('accounts');setSavingsView('goals');
+  }
+  setRestoredSectionKey(sectionKey);
+ },[sectionKey]);
+ useEffect(()=>{
+  if(!sectionKey||sectionKey!==restoredSectionKey)return;
+  try{sessionStorage.setItem(sectionKey,JSON.stringify({page,expenseTab,accountView,savingsView}));}
+  catch{/* Browser storage is optional. */}
+ },[sectionKey,restoredSectionKey,page,expenseTab,accountView,savingsView]);
  const sharedInviteInput=useRef<HTMLInputElement>(null);
  const shared=useSharedExpenses(app.approval==='approved'?app.identity?.userId:undefined);
  const openShared=()=>{
@@ -122,14 +142,18 @@ export default function FinanceApp(){
    text:bill.person+' marcou como pago '+bill.title+' · '+money(line.share,line.currency??bill.currency)+' · '+displayDate(line.paidAt.slice(0,10)),
    paidAt:line.paidAt,read:false,archived:false,
   }]:[])).sort((a,b)=>b.paidAt.localeCompare(a.paidAt));
-  current.unshift(...paid);
+  const sharedTitles={shared:'Nova despesa compartilhada',edited:'Despesa compartilhada atualizada',removed:'Despesa compartilhada excluída'};
+  const changes=(shared.data.notices??[]).map(notice=>({
+   id:'shared-notice:'+notice.id,title:sharedTitles[notice.kind],text:notice.title,read:false,archived:false,
+  }));
+  current.unshift(...changes,...paid);
   setNotices(old=>{
    const lookup=new Map(old.map(x=>[x.id,x]));
    const found=new Set(current.map(x=>x.id));
    return [...current.map(x=>({...x,read:lookup.get(x.id)?.read??false,archived:lookup.get(x.id)?.archived??false})),
     ...old.filter(x=>!found.has(x.id)).map(x=>({...x,resolved:true}))];
   });
- },[active?.entries,active?.cards,active?.accounts,active?.people,active?.id,shared.data.bills]);
+ },[active?.entries,active?.cards,active?.accounts,active?.people,active?.id,shared.data.bills,shared.data.notices]);
  useEffect(()=>{if(!message)return;const t=setTimeout(()=>setMessage(''),7000);return()=>clearTimeout(t);},[message]);
  const openExcel=async(file:File)=>{try{const workbook=await readWorkbook(file);setDialog({kind:'import',workbook,name:file.name});}catch(e){tell(e instanceof Error?e.message:'Não foi possível ler o Excel.');}};
  const pasteTable=async()=>{try{const text=await navigator.clipboard.readText();const rows=parseDelimited(text);if(!rows.length)throw new Error('Copie uma tabela do Excel antes de colar.');setDialog({kind:'import',workbook:{sheets:[{name:'Colagem',rows}],missingFormulas:0},name:'Colagem do Excel'});}catch{setDialog({kind:'paste'});}};
@@ -142,15 +166,32 @@ export default function FinanceApp(){
  const confirmDeleteExpenses=(ids?:string[])=>{
   if(!active)return;
   if(!shared.ready){tell('Aguarde a sincronização das despesas compartilhadas.');return;}
+  const row=ids?.length===1?active.entries.find(entry=>entry.id===ids[0]&&entry.kind==='expense'):undefined;
+  if(row&&protectedExpenseIds(active,shared.data.bills).has(row.id)){
+   const profileId=active.id;
+   setConfirm({
+    title:'Excluir despesa compartilhada?',
+    text:'O lançamento e as parcelas em aberto serão removidos. A pessoa, as demais despesas e o histórico de pagamentos compartilhados serão mantidos.',
+    accept:()=>void (async()=>{
+     try{
+      await app.flushAssistant();
+      await shared.submit({action:'deleteExpense',profileId,entryId:row.id});
+      window.dispatchEvent(new Event('financas:refresh-workspace'));
+      tell('Despesa compartilhada excluída.');
+     }catch(error){tell(error instanceof Error?error.message:'Não foi possível excluir a despesa.');}
+    })(),
+   });
+   return;
+  }
   const selected=ids?new Set(ids):undefined;
   const removable=ordinaryExpenseIds(active,selected);
-  if(!removable.length){tell('Para excluir despesas compartilhadas, exclua a pessoa vinculada.');return;}
+  if(!removable.length){tell('Use a lixeira da linha para excluir uma despesa compartilhada.');return;}
   const kept=active.entries.filter(e=>e.kind==='expense'&&(!selected||selected.has(e.id))).length-removable.length;
   const confirmedIds=new Set(removable);
   setConfirm({
    title:'Excluir '+removable.length+' despesa(s)?',
    text:'Esta ação é permanente. As despesas selecionadas e suas parcelas futuras serão excluídas em todos os meses.'
-    +(kept?' '+kept+' despesa(s) compartilhada(s) serão mantidas. Para removê-las, exclua a pessoa vinculada.':'')
+    +(kept?' '+kept+' despesa(s) compartilhada(s) serão mantidas. Para removê-las, use a lixeira de cada linha.':'')
     +(!ids?' Entradas, cartões, contas e metas serão mantidos.':''),
    accept:()=>updateProfile(p=>removeExpenseEntries(p,new Set(ordinaryExpenseIds(p,confirmedIds)))),
   });
@@ -254,7 +295,7 @@ export default function FinanceApp(){
 {!homeWidgets.length&&<Empty icon={Settings2} title="Seu início, do seu jeito" text="Escolha os widgets que ajudam a acompanhar seu dinheiro." action="Escolher widgets" onAction={()=>setDialog({kind:'widgets'})}/>}</>}
     {page==='cards'&&<><div className="page-heading"><h1>Cartões</h1><p>Veja as faturas e os limites dos seus cartões.</p></div><div className="bank-grid">{active.cards.map(card=>{const s=cardSummary(active,card),brand=findBank(banks,card.name),accent=bankPaymentColor(banks,card.name,card.kind==='Crédito'?'credit':'debit');return <article className="bank-card" key={card.id} style={accent?{'--bank-payment-accent':'#'+accent} as React.CSSProperties:undefined}><div className="bank-card-header"><h2 style={{color:brand?'#'+brand.color:undefined}}>{card.name}<Flag currency={card.currency}/></h2><Logo bank={card.name} banks={banks}/></div><p className="card-number">•••• {card.lastFour}<span>{card.kind} · Dia {card.day}</span></p><small>{card.kind==='Crédito'?'Fatura em aberto · ':'Débitos em aberto · '}{MONTHS[Number(active.month.slice(5))-1].toLowerCase()}</small><Money large amount={s.rows.filter(row=>!confirmedOccurrence(active,row,'paidAt')).reduce((sum,row)=>sum+row.amount,0)} currency={card.currency} role="expense"/>{card.kind==='Crédito'?<><Progress value={card.limit?s.used/card.limit:0}/><div className="card-limits"><span title="Estimativa baseada nos lançamentos registrados. O valor informado pelo banco pode ser diferente.">Limite estimado <strong>{money(s.available??0,card.currency)}</strong></span><span>Limite {money(card.limit,card.currency)}</span></div></>:<p className="muted small">Débito na conta vinculada</p>}<div className="card-actions"><button className="text-button" onClick={()=>showInvoice(card.id)}>Ver extrato<ArrowRight size={13}/></button><span/><button className="icon delete" aria-label={'Excluir '+card.name} onClick={()=>setConfirm({title:'Excluir cartão?',text:'As despesas vinculadas serão mantidas e aparecerão em vermelho até você escolher outro cartão.',accept:()=>updateProfile(p=>({...p,cards:p.cards.filter(c=>c.id!==card.id)}))})}><Trash2 size={15}/></button><button className="icon" aria-label={'Editar '+card.name} onClick={()=>setDialog({kind:'card',id:card.id})}><Pencil size={15}/></button></div></article>;})}<button className="add-bank-card" onClick={()=>setDialog({kind:'card'})}><Plus size={25}/><span>Adicionar cartão</span></button></div></>}
     {page==='accounts'&&<><div className="page-heading"><h1>Contas</h1><p>Banco, final do IBAN e pagamentos do mês.</p></div><div className="section-tabs"><button className={accountView==='accounts'?'selected':''} onClick={()=>setAccountView('accounts')}>Contas bancárias</button><button className={accountView==='bills'?'selected':''} onClick={()=>setAccountView('bills')}>Cobranças diretas</button></div>{accountView==='accounts'?<BankAccountCards profile={active} banks={banks} logo={bank=><Logo bank={bank} banks={banks}/>} flag={currency=><Flag currency={currency}/>} onOpen={showAccount} onAdd={()=>setDialog({kind:'account'})} onEdit={id=>setDialog({kind:'account',id})} onDelete={id=>setConfirm({title:'Excluir conta?',text:'Os lançamentos serão mantidos. Escolha outra conta nas linhas que ficarem em vermelho.',accept:()=>updateProfile(p=>({...p,accounts:p.accounts.filter(a=>a.id!==id)}))})}/>:<div className="bank-grid"><DirectBillCards showAccounts={false} profile={active} banks={banks} logo={bank=><Logo bank={bank} banks={banks}/>} flag={currency=><Flag currency={currency}/>} onOpen={showBill} onOpenAccount={showAccount} onNew={()=>setDialog({kind:'bill',entryKind:'expense'})} onManage={()=>setAccountView('accounts')}/></div>}</>}
-    {page==='expenses'&&<><div className="page-heading heading-actions"><div><h1>Despesas</h1><p>Todos os lançamentos, no mesmo lugar.</p></div><button type="button" className="button danger" disabled={!deletableExpenses.length} title={!shared.ready?'Sincronizando despesas compartilhadas':!deletableExpenses.length&&active.entries.some(e=>e.kind==='expense')?'Para excluir despesas compartilhadas, exclua a pessoa vinculada.':undefined} onClick={()=>confirmDeleteExpenses()}><Trash2 size={15}/>Excluir todas as despesas</button></div><div className="page-toolbar"><div className="toolbar-actions"><button className="button" onClick={()=>excelInput.current?.click()}><Upload size={15}/>Importar Excel</button><DismissibleDetails><summary className="button quiet"><MoreHorizontal size={17}/>Mais</summary><div className="dropdown"><button onClick={pasteTable}><Copy size={15}/>Colar tabela do Excel</button><button onClick={()=>updateProfile(p=>({...p,entries:[...p.entries,{id:uid(),kind:'expense',posted:false,values:emptyValues()}]}))}><Plus size={15}/>Nova linha</button><button onClick={()=>download('Despesas-'+today()+'.xlsx',exportExcel(active) as BlobPart,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}><Download size={15}/>Exportar Excel</button><button onClick={exportBackup}><Archive size={15}/>Exportar backup completo</button></div></DismissibleDetails></div><div className="toolbar-actions">{active.entries.some(e=>!e.posted&&!e.ignored)&&<span className="muted small">{readyCount} prontas · {active.entries.filter(e=>!e.posted&&!e.ignored&&validateEntry(active,e).length).length} para revisar</span>}{readyCount>0&&<button className="button primary" onClick={savePending}><Check size={15}/>Salvar lançamentos</button>}</div></div><div className="page-toolbar expense-filters"><label className="search"><Search size={15}/><input placeholder="Buscar descrição, cartão ou conta" value={query} onChange={e=>setQuery(e.target.value)}/></label><div className="section-tabs inline">{['Todas','Avulsas','Fixas','Parceladas','Compartilhadas','Para revisar'].map(t=><button key={t} className={expenseTab===t?'selected':''} onClick={()=>setExpenseTab(t)}>{t}</button>)}</div><span className="spacer"/><button className="button primary" onClick={()=>{
+    {page==='expenses'&&<><div className="page-heading heading-actions"><div><h1>Despesas</h1><p>Todos os lançamentos, no mesmo lugar.</p></div><button type="button" className="button danger" disabled={!deletableExpenses.length} title={!shared.ready?'Sincronizando despesas compartilhadas':!deletableExpenses.length&&active.entries.some(e=>e.kind==='expense')?'Use a lixeira da linha para excluir uma despesa compartilhada.':undefined} onClick={()=>confirmDeleteExpenses()}><Trash2 size={15}/>Excluir todas as despesas</button></div><div className="page-toolbar"><div className="toolbar-actions"><button className="button" onClick={()=>excelInput.current?.click()}><Upload size={15}/>Importar Excel</button><DismissibleDetails><summary className="button quiet"><MoreHorizontal size={17}/>Mais</summary><div className="dropdown"><button onClick={pasteTable}><Copy size={15}/>Colar tabela do Excel</button><button onClick={()=>updateProfile(p=>({...p,entries:[...p.entries,{id:uid(),kind:'expense',posted:false,values:emptyValues()}]}))}><Plus size={15}/>Nova linha</button><button onClick={()=>download('Despesas-'+today()+'.xlsx',exportExcel(active) as BlobPart,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}><Download size={15}/>Exportar Excel</button><button onClick={exportBackup}><Archive size={15}/>Exportar backup completo</button></div></DismissibleDetails></div><div className="toolbar-actions">{active.entries.some(e=>!e.posted&&!e.ignored)&&<span className="muted small">{readyCount} prontas · {active.entries.filter(e=>!e.posted&&!e.ignored&&validateEntry(active,e).length).length} para revisar</span>}{readyCount>0&&<button className="button primary" onClick={savePending}><Check size={15}/>Salvar lançamentos</button>}</div></div><div className="page-toolbar expense-filters"><label className="search"><Search size={15}/><input placeholder="Buscar descrição, cartão ou conta" value={query} onChange={e=>setQuery(e.target.value)}/></label><div className="section-tabs inline">{['Todas','Avulsas','Fixas','Parceladas','Compartilhadas','Para revisar'].map(t=><button key={t} className={expenseTab===t?'selected':''} onClick={()=>setExpenseTab(t)}>{t}</button>)}</div><span className="spacer"/><button className="button primary" onClick={()=>{
  if(expenseTab==='Compartilhadas'){
   sharedInviteInput.current?.scrollIntoView({block:'center'});
   sharedInviteInput.current?.focus({preventScroll:true});

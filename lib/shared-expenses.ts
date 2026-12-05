@@ -39,7 +39,12 @@ export interface SharedBill {
  lines:SharedLine[];
  createdAt:string;
 }
-export interface SharedData { connections:Connection[]; bills:SharedBill[] }
+export interface SharedNotice {
+ id:number;
+ kind:'shared'|'edited'|'removed';
+ title:string;
+}
+export interface SharedData { connections:Connection[]; bills:SharedBill[]; notices?:SharedNotice[] }
 
 export function protectedExpenseIds(p:Profile,bills:SharedBill[]){
  const ids=registeredExpenseIds(p);
