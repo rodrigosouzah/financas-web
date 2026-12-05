@@ -3,7 +3,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ShieldCheck,MessageCircle,House,CreditCard,ArrowDownLeft,ArrowUpRight,Target,Lightbulb,Bell,HelpCircle,Cloud,CloudOff,Check,Plus,Download,Upload,MoreHorizontal,Trash2,Pencil,X,ChevronDown,CalendarDays,RefreshCw,Settings2,GripVertical,EyeOff,Search,ArrowUpDown,Filter,Users,Landmark,Lock,CheckCircle,TriangleAlert,Wallet,Save,LogOut,Copy,ArrowRight,Archive,ChartPie,ChartColumn,Coins,Send,NotebookPen,CheckCheck} from 'lucide-react';
 import {useSharedExpenses} from './use-shared-expenses';
 import {SharedExpenses,SharedSummary,SharedTransferCalendar} from './shared-expenses';
-import {expenseColorTint,overdueSharedPayments,protectedExpenseIds,receivedExpenseRows,sharedExpenseDisplayIds,type ReceivedExpenseRow,type SharedBill} from '../lib/shared-expenses';
+import {expenseColorTint,overdueSharedPayments,protectedExpenseIds,receivedExpenseAmount,receivedExpenseRows,sharedExpenseDisplayIds,sharedPaymentsToSend,type ReceivedExpenseRow,type SharedBill} from '../lib/shared-expenses';
 import {useWorkspace} from './use-workspace';
 import {WidgetGrid} from './widget-grid';
 import {PaymentCalendar} from './payment-calendar';
@@ -136,7 +136,7 @@ export default function FinanceApp(){
    const errors=validateEntry(active,e);
    return errors.length?[{id:'entry:'+e.id,title:e.values.description||'Lançamento incompleto',text:errors.join(' '),read:false,archived:false}]:[];
   });
-  const paid=shared.data.bills.flatMap(bill=>bill.owes||bill.state!=='accepted'||bill.ownProfileId!==active.id?[]:bill.lines.flatMap(line=>line.paidAt?[{
+  const paid=shared.data.bills.flatMap(bill=>bill.owes||bill.state!=='accepted'||bill.ownProfileId!==null&&bill.ownProfileId!==active.id?[]:bill.lines.flatMap(line=>line.paidAt?[{
    id:'shared-payment:'+bill.id+':'+(line.sourceMonth??line.month),
    title:'Pagamento compartilhado registrado',
    text:bill.person+' marcou como pago '+bill.title+' · '+money(line.share,line.currency??bill.currency)+' · '+displayDate(line.paidAt.slice(0,10)),
@@ -201,7 +201,7 @@ export default function FinanceApp(){
   if(!active||!person)return;
   if(!shared.ready){tell('Aguarde a sincronização das despesas compartilhadas.');return;}
   const linked=expensesLinkedToPerson(active,person);
-  const connected=new Set(shared.data.bills.filter(bill=>!bill.owes&&bill.ownProfileId===active.id&&(bill.state==='accepted'||bill.state==='pending')).map(bill=>bill.ownEntryId));
+  const connected=new Set(shared.data.bills.filter(bill=>bill.ownProfileId===active.id&&(bill.state==='accepted'||bill.state==='pending')).map(bill=>bill.ownEntryId));
   if(linked.some(entry=>connected.has(entry.id))){tell('Esta pessoa tem despesas ligadas a uma conexão. Exclua a conexão em Compartilhadas primeiro.');return;}
   setConfirm({
    title:'Excluir '+person.name+'?',
@@ -319,7 +319,7 @@ export default function FinanceApp(){
  </div>;
 }
 
-const WIDGETS=[{id:'overdue',title:'Pendentes de pagamento',icon:TriangleAlert,size:'2'},{id:'upcoming',title:'Próximos vencimentos',icon:CalendarDays,size:'2'},{id:'balance',title:'Resultado previsto do mês',icon:Wallet,size:'1'},{id:'income',title:'Entradas',icon:ArrowUpRight,size:'1'},{id:'payments',title:'A pagar no mês',icon:ArrowDownLeft,size:'1'},{id:'refunds',title:'Reembolsos',icon:Users,size:'2'},{id:'cards',title:'Cartões a pagar',icon:CreditCard,size:'2'},{id:'accounts',title:'Contas',icon:Landmark,size:'big'},{id:'savings',title:'Poupança Objetiva',icon:Target,size:'big'},{id:'installments',title:'Parcelamentos',icon:CalendarDays,size:'big'},{id:'brazil',title:'Enviar para o Brasil',icon:Send,size:'2'},{id:'types',title:'Gastos por tipo',icon:ChartPie,size:'big'},{id:'exchange',title:'Câmbio',icon:RefreshCw,size:'1'},{id:'annualExpenses',title:'Despesas em 12 meses',icon:ChartColumn,size:'big'},{id:'calendar',title:'Calendário de pagamentos',icon:CalendarDays,size:'big'}];
+const WIDGETS=[{id:'overdue',title:'Pendentes de pagamento',icon:TriangleAlert,size:'2'},{id:'upcoming',title:'Próximos vencimentos',icon:CalendarDays,size:'2'},{id:'balance',title:'Resultado previsto do mês',icon:Wallet,size:'1'},{id:'income',title:'Entradas',icon:ArrowUpRight,size:'1'},{id:'payments',title:'A pagar no mês',icon:ArrowDownLeft,size:'1'},{id:'refunds',title:'Reembolsos',icon:Users,size:'2'},{id:'sharedPayments',title:'A enviar por pessoa',icon:Send,size:'2'},{id:'cards',title:'Cartões a pagar',icon:CreditCard,size:'2'},{id:'accounts',title:'Contas',icon:Landmark,size:'big'},{id:'savings',title:'Poupança Objetiva',icon:Target,size:'big'},{id:'installments',title:'Parcelamentos',icon:CalendarDays,size:'big'},{id:'brazil',title:'Enviar para o Brasil',icon:Send,size:'2'},{id:'types',title:'Gastos por tipo',icon:ChartPie,size:'big'},{id:'exchange',title:'Câmbio',icon:RefreshCw,size:'1'},{id:'annualExpenses',title:'Despesas em 12 meses',icon:ChartColumn,size:'big'},{id:'calendar',title:'Calendário de pagamentos',icon:CalendarDays,size:'big'}];
 function Statement({items,onClick}:{items:{id:string;name:string;detail?:string;amount:number;currency:Currency;role?:'expense'|'income'|'neutral'}[];onClick?:(id:string)=>void}){return <div className="statement">{items.length?items.map(x=><button key={x.id} onClick={()=>onClick?.(x.id)} disabled={!onClick}><span className="statement-name"><strong>{x.name}</strong>{x.detail&&<small>{x.detail}</small>}</span><Flag currency={x.currency}/><Money amount={x.amount} currency={x.currency} role={x.role??'expense'}/></button>):<p className="muted small">Os detalhes aparecerão conforme você adicionar os dados.</p>}</div>;}
 interface WidgetProps{id:string;sharedBills:SharedBill[];onOpenShared:()=>void;asOf:string;profile:Profile;rates:Rates|null;ratesBusy:boolean;rateError:string;banks:BankBrand[];income:ReturnType<typeof eurTotal>;expense:ReturnType<typeof eurTotal>;refund:ReturnType<typeof eurTotal>;charges:ReturnType<typeof charges>;onPage:(p:Page)=>void;onInvoice:(id:string|null,day?:number,mode?:CalendarMode,direction?:CalendarDirection,openOnly?:boolean)=>void;onOpenBill:(month:string,cardId?:string,entryId?:string)=>void;calendarOpen:boolean;onCalendarOpen:(value:boolean)=>void;onRefresh:()=>void;onChartChange:(prefs:Partial<ChartPreferences>)=>void}
 function WidgetContent({id,sharedBills,onOpenShared,asOf,profile:p,rates,ratesBusy,rateError,income,expense,refund,charges:items,onPage,onInvoice,onOpenBill,calendarOpen,onCalendarOpen,onRefresh,onChartChange}:WidgetProps){
@@ -343,6 +343,14 @@ function WidgetContent({id,sharedBills,onOpenShared,asOf,profile:p,rates,ratesBu
  if(id==='income')return <div className="widget-simple"><Money large amount={income.amount} role="income"/><small>Recebimentos previstos para o mês{income.missing.length?' · total parcial':''}</small></div>;
  if(id==='payments')return <div className="widget-simple"><MultiMoney totals={sumCurrency(openExpenses)} role="expense"/><small>{openExpenses.length} cobranças em aberto · {items.filter(c=>c.entry.kind==='expense'&&confirmedOccurrence(p,c,'paidAt')).length} confirmadas como pagas</small></div>;
 
+ if(id==='sharedPayments'){
+  const {totals,items}=sharedPaymentsToSend(sharedBills,p.month,p.id);
+  if(!items.length)return <p className="muted small">Nenhum reembolso a enviar no mês selecionado.</p>;
+  return <div className="widget-split">
+   <div className="widget-total"><small>Em aberto neste mês</small><MultiMoney totals={totals} role="expense"/></div>
+   <Statement items={items.map(item=>({...item,detail:item.count+(item.count===1?' pagamento':' pagamentos')}))} onClick={onOpenShared}/>
+  </div>;
+ }
  if(id==='refunds'){
   const all=items.filter(c=>c.entry.kind==='expense'&&c.share>0).map(c=>({...c,received:confirmedOccurrence(p,c,'receivedAt'),amount:Math.round(c.amount*c.share/10000)}));
   const pending=all.filter(c=>!c.received);
@@ -441,13 +449,13 @@ export function ExpenseTable({profile:p,entries,banks=[],sharedBills=[],outgoing
  const currentShareColors=new Set<string>();
  const sharedPaidPeople=new Map<string,Set<string>>();
  for(const bill of sharedBills){
-  if(bill.owes||bill.ownProfileId!==p.id||!bill.ownEntryId||bill.state!=='accepted'&&bill.state!=='pending')continue;
+  if(bill.ownProfileId!==p.id||!bill.ownEntryId||bill.state!=='accepted'&&bill.state!=='pending')continue;
   const lines=bill.lines.filter(line=>line.month===p.month);
   if(bill.color&&bill.lines.length&&!currentShareColors.has(bill.ownEntryId)){
    if(lines.length||!sharedRowColors.has(bill.ownEntryId))sharedRowColors.set(bill.ownEntryId,bill.color);
    if(lines.length)currentShareColors.add(bill.ownEntryId);
   }
-  if(bill.state==='accepted'&&lines.some(line=>line.paidAt)){
+  if(!bill.owes&&bill.state==='accepted'&&lines.some(line=>line.paidAt)){
    const people=sharedPaidPeople.get(bill.ownEntryId)??new Set<string>();
    people.add(bill.person);
    sharedPaidPeople.set(bill.ownEntryId,people);
@@ -490,10 +498,10 @@ function ReceivedExpenseTableRow({row,index,month,columns,onOpen}:{
     <strong>{values.description} <span role="img" aria-label="Despesa compartilhada">👫</span></strong>
     <small>Compartilhada por {bill.person}</small>
    </td>;
-   if(column==='amount')return <td key={column}><Money amount={line.share} currency={line.currency??bill.currency} role="expense"/></td>;
-   if(column==='date')return <td key={column} title="Data de envio">{displayDate(line.transferDate)}</td>;
-   if(column==='status')return <td key={column}>{line.paidAt?<span className="positive">Pago</span>:onOpen?<button type="button" className="text-button" onClick={onOpen}>Em aberto</button>:'Em aberto'}</td>;
-   if(column==='monthly')return <td key={column} className="monthly-column">{values.mode==='Parcelada'&&line.transferDate.slice(0,7)===month?<Money amount={line.share} currency={line.currency??bill.currency} role="expense"/>:'—'}</td>;
+   if(column==='amount')return <td key={column}><Money amount={receivedExpenseAmount(bill,line)} currency={line.currency??bill.currency} role="expense"/></td>;
+   if(column==='date')return <td key={column} title={bill.owes?'Data de envio':'Data da despesa'}>{displayDate(values.date)}</td>;
+   if(column==='status')return <td key={column}>{line.paidAt?<span className="positive">Reembolso pago</span>:onOpen?<button type="button" className="text-button" onClick={onOpen}>{bill.owes?'A enviar':'A receber'}</button>:'Em aberto'}</td>;
+   if(column==='monthly')return <td key={column} className="monthly-column">{values.mode==='Parcelada'&&values.date.slice(0,7)===month?<Money amount={receivedExpenseAmount(bill,line)} currency={line.currency??bill.currency} role="expense"/>:'—'}</td>;
    return <td key={column}>{values[column]||'—'}</td>;
   })}
  </tr>;

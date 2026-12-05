@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {emptyValues,newProfile,type Workspace} from '../lib/finance.ts';
 import {initializeShared,readShared,saveSharedWorkspace,writeShared} from '../lib/shared-store.ts';
-import {expenseColorTint,receivedExpenseRows,sharedExpenseDisplayIds,sharedLineVersion} from '../lib/shared-expenses.ts';
+import {expenseColorTint,receivedExpenseRows,sharedExpenseDisplayIds,sharedLineVersion,sharedPaymentsToSend,sharedPaymentVersion} from '../lib/shared-expenses.ts';
 
 test('approved connection receives expenses, edits and row deletion without an additional approval',async()=>{
  const sql=new DatabaseSync(':memory:');
@@ -29,7 +29,7 @@ test('approved connection receives expenses, edits and row deletion without an a
   const p=newProfile('Example');
   p.month='2026-12';
   p.entries=[{id:'one',kind:'expense',posted:true,values:{...emptyValues(),description:'Example expense',type:'Example type',mode:'Parcelada',date:'2026-12-01',finalDate:'2027-01-01',amount:'24,00'}}];
-  const other={...p.entries[0],id:'two'};
+  const other={...p.entries[0],id:'two',values:{...p.entries[0].values}};
   const state:Workspace={schemaVersion:1,profiles:[{...p,entries:[...p.entries,other]}],activeId:p.id};
   await saveSharedWorkspace(db,a.userId,0,state,'2026-12-01');
   await writeShared(db,a,{action:'invite',email:b.email,alias:'',color:'#1847A8'});
@@ -98,5 +98,43 @@ test('approved connection receives expenses, edits and row deletion without an a
   const history=receivedExpenseRows(result.bills,'Todas','',[]);
   assert.deepEqual(history.map(row=>row.entry.values.amount),['8,00']);
   assert.ok(history[0].line.paidAt);
+
+  // The connected person can pay the original bill. The entry owner's
+  // reimbursement then appears under A enviar, without moving the bill.
+  const secondShare={...share,entryId:'two',payer:'other',mode:'percent',portion:'25'};
+  await assert.rejects(()=>writeShared(db,a,{...secondShare,payer:'unknown'}),/quem paga/);
+  await writeShared(db,a,secondShare);
+  const debtor=(await readShared(db,a)).bills.find(row=>row.ownEntryId==='two')!;
+  const payee=(await readShared(db,b)).bills.find(row=>row.id===debtor.id)!;
+  assert.equal(debtor.owes,true);
+  assert.equal(debtor.ownProfileId,p.id);
+  assert.equal(payee.owes,false);
+  assert.equal(payee.ownEntryId,null);
+  assert.equal(receivedExpenseRows([payee],'Todas','',[])[0].entry.values.amount,'9,00');
+  const toSend=sharedPaymentsToSend([debtor],'2026-12',p.id);
+  assert.equal(toSend.totals.EUR,300);
+  assert.deepEqual(toSend.items.map(item=>[item.name,item.amount,item.count]),[['Guest',300,1]]);
+  assert.equal(sharedPaymentsToSend([debtor],'2026-12','another-profile').totals.EUR,0);
+  assert.equal(sharedPaymentsToSend([debtor],'2026-11',p.id).totals.EUR,0);
+  assert.equal(sharedPaymentsToSend([payee],'2026-12',p.id).totals.EUR,0);
+
+  const direction={action:'editPayer',id:debtor.id,payer:'owner',previousPayer:'other'};
+  await assert.rejects(()=>writeShared(db,b,direction));
+  await writeShared(db,a,direction);
+  assert.equal((await readShared(db,b)).notices?.[0].kind,'edited');
+  const reversed=(await readShared(db,b)).bills.find(row=>row.id===debtor.id)!;
+  assert.equal(reversed.owes,true);
+  assert.equal(sharedPaymentsToSend([reversed],'2026-12',p.id).totals.EUR,300);
+  const mark={action:'markPaid',id:debtor.id,month:'2026-12',version:sharedPaymentVersion(reversed,reversed.lines[0])};
+  await assert.rejects(()=>writeShared(db,a,mark));
+  await writeShared(db,a,{...direction,payer:'other',previousPayer:'owner'});
+  await assert.rejects(()=>writeShared(db,b,mark));
+  await assert.rejects(()=>writeShared(db,a,mark),/responsável/);
+  await writeShared(db,a,{...mark,version:sharedPaymentVersion(debtor,debtor.lines[0])});
+  const afterPayment=(await readShared(db,a)).bills.find(row=>row.id===debtor.id)!;
+  assert.equal(sharedPaymentsToSend([afterPayment],'2026-12',p.id).totals.EUR,0);
+  assert.equal(sharedPaymentsToSend([afterPayment],'2027-01',p.id).totals.EUR,300);
+  await assert.rejects(()=>writeShared(db,a,direction),/antes de registrar/);
+  assert.deepEqual(JSON.parse(String(sql.prepare('SELECT payload FROM finance_workspaces WHERE user_id=?').get(a.userId)?.payload)),remaining);
  }finally{sql.close();}
 });

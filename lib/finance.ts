@@ -24,13 +24,13 @@ export type OccurrenceStatus = {paidAt?:string;receivedAt?:string;paidAmount?:nu
 export interface Profile {occurrenceStatus?:Record<string,Record<string,OccurrenceStatus>>;mascot?:MascotPreferences;expenseView?:ExpenseView;chartPreferences?:ChartPreferences;widgetCatalogVersion?:number; id:string; name:string; password?:Password; cards:BankCard[]; accounts:BankAccount[]; people:Person[]; entries:Entry[]; goals:Goal[]; savings:Saving[]; imports:ImportInfo[]; types:string[]; colors:Record<string,string>; widgets:string[]; month:string; widgetSizes?:Record<string,string> }
 export interface Workspace { schemaVersion:1; profiles:Profile[]; activeId:string|null }
 export interface Rates { date:string; fetchedAt:string; perEuro:Partial<Record<Currency,number>>; source:'ECB' }
-export const VERSION = '0.3.0-web.70';
+export const VERSION = '0.3.0-web.71';
 export const normalize = (s:string) => s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 export const today = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 export const currentMonth = () => today().slice(0,7);
 export const uid = () => crypto.randomUUID();
 export const emptyValues = ():Values => ({description:'',type:'',mode:'Avulsa',amount:'',currency:'EUR',category:'Individual',share:'0',date:'',finalDate:'',cardId:'',accountId:''});
-export const DEFAULT_WIDGETS = ['overdue','upcoming','cards','payments','calendar','installments','accounts','refunds','income','brazil','balance','types','annualExpenses','savings','exchange'];
+export const DEFAULT_WIDGETS = ['overdue','upcoming','cards','payments','calendar','installments','accounts','refunds','sharedPayments','income','brazil','balance','types','annualExpenses','savings','exchange'];
 export const ALLOWED_WIDGETS=[...DEFAULT_WIDGETS,'debt'];
 export function newProfile(name:string):Profile { return {id:uid(),name:name.trim(),cards:[],accounts:[],people:[],entries:[],goals:[],savings:[],imports:[],types:[...TYPES],colors:{},widgets:[...DEFAULT_WIDGETS],widgetCatalogVersion:WIDGET_CATALOG_VERSION,month:currentMonth()}; }
 export function dateParts(value:string):{year:number;month:number;day:number}|null {

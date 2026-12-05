@@ -36,7 +36,8 @@ test('overdue bills only show unchecked occurrences before today in the current 
  assert.deepEqual(overdueBills(paid,'2026-12-10').map(group=>[group.date,group.openTotals.EUR]),[['2026-12-05',3500],['2026-12-09',10000]]);
  assert.deepEqual(overdueBills(paid,'2027-01-02'),[]);
  assert.ok(dashboardWidgets({widgets:['calendar'],widgetCatalogVersion:4}).includes('overdue'));
- assert.deepEqual(dashboardWidgets({widgets:['calendar'],widgetCatalogVersion:5}),['calendar']);
+ assert.deepEqual(dashboardWidgets({widgets:['calendar','refunds'],widgetCatalogVersion:5}),['calendar','refunds','sharedPayments']);
+ assert.deepEqual(dashboardWidgets({widgets:['calendar'],widgetCatalogVersion:6}),['calendar']);
 });
 
 test('assistant retries a short provider limit and reports quota without retrying',async(t)=>{
