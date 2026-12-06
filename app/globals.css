@@ -397,8 +397,8 @@
 
 .vr-chat-confirm-buttons { margin-bottom: 8px; }
 
-.bank-card { border-top: 3px solid var(--bank-payment-accent, transparent); }
-.payment-card { border-top: 0; box-shadow: 0 6px 9px -5px rgba(0, 0, 0, .22); }
+.bank-card { border-top: 3px solid transparent; }
+.bank-tiles>.bank-card { border-top:0; box-shadow:0 6px 9px -5px rgba(0,0,0,.22); }
 .entry-table td.expense-payment-source {
  border-inline-start: 4px solid var(--expense-payment-accent);
 }
@@ -608,6 +608,13 @@
 .entry-table .entry-select-wrap:focus-within{outline:2px solid var(--blue);outline-offset:1px}
 .entry-table td.monthly-column span{text-overflow:clip}
 
+.bank-page-heading {
+ display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+ gap:7px 8px;
+}
+.bank-page-heading h1 { margin:0; line-height:1.4; }
+.bank-page-heading .section-tabs { grid-column:2; justify-self:end; }
+.bank-page-heading p { grid-column:1/-1; }
 .bank-tiles { grid-auto-rows:24rem; }
 .bank-tiles>.bank-card,.bank-tiles>.add-bank-card { min-height:0; }
 .bank-card-body { display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto; }
