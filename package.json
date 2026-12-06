@@ -1,6 +1,6 @@
 {
   "name": "financas-web",
-  "version": "0.3.0-web.87",
+  "version": "0.3.0-web.88",
   "private": true,
   "engines": {
     "node": ">=22.13.0"

@@ -28,12 +28,14 @@ function fixture(){
 const nonce='a0aaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', date='2026-12-01';
 const cmd=(operation:PlanCommand['operation'],entity:PlanCommand['entity'],targetId:string,fields:Record<string,string>,reference=''):PlanCommand=>({operation,entity,targetId,reference,fields:Object.entries(fields).map(([field,value])=>({field,value}))});
 
-test('overdue bills only show unchecked occurrences before today in the current calendar month',()=>{
+test('overdue reminders exclude credit card invoices and retain unpaid direct payments',()=>{
  const p={...fixture(),month:'2026-11'};
  assert.deepEqual(overdueBills(p,'2026-12-05'),[]);
- assert.deepEqual(overdueBills(p,'2026-12-09').map(group=>[group.cardId,group.openTotals.EUR]),[['card',12500]]);
- const paid=changeOccurrence(p,['ticket'],'2026-12','paidAt','2026-12-06',true);
- assert.deepEqual(overdueBills(paid,'2026-12-10').map(group=>[group.date,group.openTotals.EUR]),[['2026-12-05',3500],['2026-12-09',10000]]);
+ assert.deepEqual(overdueBills(p,'2026-12-09'),[]);
+ assert.deepEqual(overdueBills(p,'2026-12-10').map(group=>[group.date,group.openTotals.EUR]),[['2026-12-09',10000]]);
+ assert.equal(billGroups(p,'2026-12').find(group=>group.cardId==='card')?.openTotals.EUR,12500);
+ const paid=changeOccurrence(p,['rent'],'2026-12','paidAt','2026-12-10',true);
+ assert.deepEqual(overdueBills(paid,'2026-12-11'),[]);
  assert.deepEqual(overdueBills(paid,'2027-01-02'),[]);
  assert.ok(dashboardWidgets({widgets:['calendar'],widgetCatalogVersion:4}).includes('overdue'));
  assert.deepEqual(dashboardWidgets({widgets:['calendar','refunds'],widgetCatalogVersion:5}),['calendar','refunds','sharedPayments']);

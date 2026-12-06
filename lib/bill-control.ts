@@ -33,7 +33,7 @@ export function upcomingBills(p:Profile, asOf:string) {
 export function overdueBills(p:Profile, asOf:string) {
  const date=isoDate(asOf);
  if(!date)return [];
- return billGroups(p,date.slice(0,7)).filter(group=>group.date<date&&group.openCount>0);
+ return billGroups(p,date.slice(0,7)).filter(group=>!group.cardId&&group.date<date&&group.openCount>0);
 }
 
 export function pruneOccurrenceHistory(p:Profile):Profile {
