@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newProfile,emptyValues,pendingSummary,postPending,charges,cardSummary,accountForecast,validateWorkspace,type Entry} from '../lib/finance.ts';
+import {newProfile,emptyValues,pendingSummary,postPending,charges,cardSummary,accountForecast,type Entry} from '../lib/finance.ts';
 import {moveWidget} from '../lib/widgets.ts';
 test('reviewed imports update monthly totals, card bills, reimbursements and account forecast once',()=>{
  const p=newProfile('In-memory audit');p.month='2026-11';p.cards=[{id:'c',name:'Test bank',lastFour:'1234',currency:'EUR',kind:'Crédito',limit:100000,day:5}];p.accounts=[{id:'a',name:'Test account',currency:'EUR',balance:100000,balanceDate:'2026-10-31'}];p.people=[{id:'person',name:'Shared person',active:true}];
@@ -9,16 +9,6 @@ test('reviewed imports update monthly totals, card bills, reimbursements and acc
  assert.deepEqual(pendingSummary(p),{total:2,ready:1,invalid:1});assert.equal(charges(p).length,0);assert.equal(cardSummary(p,p.cards[0]).due,0);
  const saved=postPending(p);const monthly=charges(saved);assert.equal(monthly.length,1);assert.equal(monthly[0].amount,4000);assert.equal(Math.round(monthly[0].amount*monthly[0].share/10000),2000);assert.equal(cardSummary(saved,p.cards[0]).due,4000);assert.equal(cardSummary(saved,p.cards[0]).used,12001);assert.equal(accountForecast(saved,p.accounts[0])?.balance,96000);
  assert.equal(charges(saved,'2027-01')[0].amount,4001);assert.equal(charges(saved,'2027-02').length,0);assert.equal(saved.entries[0].id,'source-row');assert.deepEqual(saved.entries[0].raw,row.raw);assert.equal(saved.entries[1].posted,false);assert.equal(saved.entries[2].posted,false);assert.deepEqual(postPending(saved),saved);assert.equal(p.entries[0].posted,false);
-});
-test('the shared-summary visibility preference survives a workspace round trip',()=>{
- const profile=newProfile('Example profile');
- const workspace={schemaVersion:1 as const,profiles:[profile],activeId:profile.id};
- assert.equal(validateWorkspace(workspace).profiles[0].sharedSummaryHidden,undefined);
- for(const hidden of [true,false]){
-  profile.sharedSummaryHidden=hidden;
-  assert.equal(validateWorkspace(JSON.parse(JSON.stringify(workspace))).profiles[0].sharedSummaryHidden,hidden);
- }
- assert.throws(()=>validateWorkspace({...workspace,profiles:[{...profile,sharedSummaryHidden:'yes'}]}),/Visibilidade/);
 });
 test('moving in either direction lands at target position with no lost or duplicated IDs',()=>{
  const order=['balance','cards','savings','calendar'];assert.deepEqual(moveWidget(order,'balance','calendar'),['cards','savings','calendar','balance']);assert.deepEqual(moveWidget(order,'calendar','balance'),['calendar','balance','cards','savings']);assert.deepEqual(moveWidget(order,'cards','savings'),['balance','savings','cards','calendar']);assert.deepEqual(moveWidget(order,'unknown','cards'),order);

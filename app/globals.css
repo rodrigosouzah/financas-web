@@ -213,21 +213,17 @@
 .bill-suggestions h2{font-size:.98rem;margin-bottom:4px}
 .bill-suggestions article p{color:var(--secondary);font-size:.9rem}
 .shared-area{display:grid;gap:12px;margin:12px 0}
-.shared-area h2,.shared-summary h2{display:flex;align-items:center;gap:8px;font-size:1.15rem;margin:0}
+.shared-area h2{display:flex;align-items:center;gap:8px;font-size:1.15rem;margin:0}
 .shared-area h3{font-size:1rem}
-.shared-title,.shared-connections article,.shared-occurrence,.shared-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.shared-title,.shared-connections article,.shared-occurrence{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .shared-title p{display:flex;align-items:center;gap:4px;padding-top:4px}
 .shared-invite{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:12px 0 6px}
 .shared-invite .field{flex:1;min-width:min(100%,210px);margin:0}
 .shared-connections article,.shared-bills>article{padding:10px 0;border-top:1px solid var(--line);margin-top:8px}
-.shared-connections small,.shared-occurrence small,.shared-summary small{display:block;color:var(--secondary);margin-top:4px}
+.shared-connections small,.shared-occurrence small{display:block;color:var(--secondary);margin-top:4px}
 .shared-form{margin:12px 0;background:var(--canvas);border-radius:8px;padding:12px}
 .shared-occurrence{background:var(--canvas);padding:8px;margin-top:8px;border-radius:6px}
 .shared-paid{display:inline-flex;align-items:center;gap:4px}
-.shared-summary{margin:0 0 12px}
-.shared-summary.collapsed{justify-content:flex-end;margin-bottom:4px}
-.shared-summary-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.shared-summary-actions .text-button{min-height:44px}
 .calendar-upcoming.bill-agenda {
  flex:0 1 124px;
  height:auto;

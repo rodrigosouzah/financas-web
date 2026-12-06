@@ -1,40 +1,11 @@
 'use client';
 import {useState,type FormEvent,type Ref} from 'react';
-import {Check,ChevronDown,ChevronUp,Link2,Pencil} from 'lucide-react';
+import {Check,Link2,Pencil} from 'lucide-react';
 import {DateInput} from './date-input';
-import {displayDate,isoDate,inputMoney,money,sumCurrency,monthIndex,monthString,CURRENCIES,type Entry,type Profile} from '../lib/finance';
-import {buildSharedSchedule,openSharedTransfers,parseSharedSplit,sharedPaymentVersion,type ConnectionPayer,type SharedBill,type SharedData,type SplitMode} from '../lib/shared-expenses';
+import {displayDate,isoDate,inputMoney,money,monthIndex,monthString,type Entry,type Profile} from '../lib/finance';
+import {buildSharedSchedule,parseSharedSplit,sharedPaymentVersion,type ConnectionPayer,type SharedBill,type SharedData,type SplitMode} from '../lib/shared-expenses';
 
 type Action=(input:Record<string,unknown>)=>Promise<void>;
-function Totals({totals}:{totals:ReturnType<typeof sumCurrency>}){
- const currencies=CURRENCIES.filter(cc=>totals[cc]);
- return currencies.length?<strong>{currencies.map(cc=>money(totals[cc],cc)).join(' · ')}</strong>:<strong>—</strong>;
-}
-export function SharedSummary({bills,invites,profile,onOpen,onChangeVisibility}:{
- bills:SharedBill[]; invites:number; profile:Profile; onOpen:()=>void; onChangeVisibility:(hidden:boolean)=>void;
-}){
- const {outgoing,incoming}=openSharedTransfers(bills,profile.month,profile.id);
- const pending=bills.filter(bill=>bill.owes&&bill.state==='pending').length;
- if(!outgoing.length&&!incoming.length&&!pending&&!invites)return null;
- const hidden=profile.sharedSummaryHidden===true;
- return <section className={hidden?'shared-summary collapsed':'surface shared-summary'} aria-label="Transferências compartilhadas">
-  {!hidden&&<>
-   <div><h2>Compartilhadas</h2>{pending>0&&<small>{pending} proposta(s) para revisar</small>}{invites>0&&<small>{invites} convite(s) para responder</small>}</div>
-   <div><small>A enviar</small><Totals totals={sumCurrency(outgoing.map(line=>({amount:line.share,currency:line.currency})))}/></div>
-   <div><small>A receber</small><Totals totals={sumCurrency(incoming.map(line=>({amount:line.share,currency:line.currency})))}/></div>
-  </>}
-  <div className="shared-summary-actions">
-   {!hidden&&<button type="button" className="button" onClick={onOpen}>Ver compartilhamentos</button>}
-   <button type="button" className="text-button" aria-expanded={!hidden}
-    aria-label={hidden?'Mostrar resumo de compartilhadas':'Ocultar resumo de compartilhadas'}
-    onClick={()=>onChangeVisibility(!hidden)}>
-    {hidden?<ChevronDown size={16}/>:<ChevronUp size={16}/>}
-    {hidden?'Mostrar compartilhadas':'Ocultar'}
-   </button>
-  </div>
- </section>;
-}
-
 export function SharedExpenses({data,submit,error:loadError,flush,inviteInput}:{inviteInput:Ref<HTMLInputElement>;data:SharedData;submit:Action;error:string;flush:()=>Promise<unknown>}){
  const [email,setEmail]=useState('');
  const [alias,setAlias]=useState('');
