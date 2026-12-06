@@ -440,8 +440,10 @@
 .payment-shares strong { font-weight:600; color:inherit; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .payment-shares.compact { max-width:100%; align-items:center; gap:1px; font-size:clamp(7px,.73vw,10px); line-height:11px; }
 .payment-shares.compact>span { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.calendar-month-shares { flex-shrink:0; align-self:flex-end; max-height:72px; overflow:auto; }
-.bank-card>.payment-shares { margin:-7px 0 12px; }
+.payment-calendar-summary { display:flex; flex-direction:column; align-items:flex-end; gap:7px; margin-inline-start:auto; max-width:100%; min-width:0; }
+.calendar-month-shares { max-width:100%; }
+.calendar-month-shares .payment-shares { align-items:flex-end; }
+.bank-card>.payment-shares,.bank-card-body>.payment-shares { margin:-7px 0 12px; }
 .statement-amount { display:flex; flex-direction:column; align-items:flex-end; min-width:0; }
 .statement-amount .payment-shares>span,.bill-agenda-row .payment-shares>span { justify-content:flex-end; }
 
@@ -605,3 +607,11 @@
 }
 .entry-table .entry-select-wrap:focus-within{outline:2px solid var(--blue);outline-offset:1px}
 .entry-table td.monthly-column span{text-overflow:clip}
+
+.bank-tiles { grid-auto-rows:24rem; }
+.bank-tiles>.bank-card,.bank-tiles>.add-bank-card { min-height:0; }
+.bank-card-body { display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto; }
+.bank-card-body>* { flex-shrink:0; }
+.bank-card-body>small { font-size:10px; color:var(--secondary); margin-bottom:5px; }
+.bank-card-body>.money.large { font-size:28px; margin-bottom:14px; }
+.bank-card-body .account-flow-lines { gap:5px; }
