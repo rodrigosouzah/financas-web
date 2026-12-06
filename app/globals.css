@@ -205,7 +205,7 @@
 .occurrence-controls label{display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;line-height:1.15}
 .calendar-filters{display:flex;justify-content:flex-end;align-items:center;gap:6px;min-width:0}
 .calendar-filters .payment-calendar-mode{position:static}
-.calendar-filters select{max-width:100%;border:0;border-radius:7px;background:#f2f2f4;color:#444;padding:5px;font:inherit;font-size:.75rem}
+.calendar-filters select,.calendar-period select{max-width:100%;border:0;border-radius:7px;background:#f2f2f4;color:#444;padding:5px;font:inherit;font-size:.75rem}
 .calendar-filters{flex-wrap:wrap}
 .bill-suggestions{display:grid;gap:14px}
 .bill-suggestions .page-heading{margin:0}
@@ -502,3 +502,7 @@
 .annual-chart-total>div>span{font-size:12px}
 .annual-chart-total strong{text-align:right}
 .annual-bars-svg g[role=button]{cursor:pointer}
+
+.calendar-period{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.payment-calendar-toolbar{flex-wrap:wrap}
+.payment-calendar-total{margin-inline-start:auto}
