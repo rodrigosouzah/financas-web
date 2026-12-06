@@ -512,7 +512,8 @@
 .annual-chart-total strong{text-align:right}
 .annual-chart-total .annual-chart-amount{justify-items:end}
 .annual-chart-amount .payment-shares{max-height:54px;overflow:auto;align-items:flex-end}
-.annual-chart-amount .payment-shares strong{font-size:11px}
+.annual-chart-amount .payment-shares strong,.annual-chart-amount .annual-chart-net{font-size:11px;line-height:1.35;font-weight:600}
+.annual-chart-amount .annual-chart-net{color:var(--blue)}
 .annual-bars-svg g[role=button]{cursor:pointer}
 
 .calendar-period{display:flex;align-items:center;gap:6px;flex-wrap:wrap}

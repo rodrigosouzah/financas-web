@@ -1,7 +1,7 @@
 'use client';
 import React,{useEffect,useState} from 'react';
 import {ChartPie,ChartColumn} from 'lucide-react';
-import {money,typeColor,type Profile,type Rates,type ChartPreferences} from '../lib/finance';
+import {eurTotal,money,sumCurrency,typeColor,type Profile,type Rates,type ChartPreferences} from '../lib/finance';
 import {spendingByType,annualExpenses,pieSegments,type AnnualMode} from '../lib/charts';
 import {paymentShares,type SharedBill} from '../lib/shared-expenses';
 import {PaymentShares} from './payment-shares';
@@ -28,6 +28,10 @@ export function AnnualExpenseChart({profile:p,rates,onChange,onOpenExpense,share
  const plotHeight=200,baseline=230,x0=52,plotEnd=476,step=(plotEnd-x0)/12;
  const selected=model.months[active];
  const shares=paymentShares(p,sharedBills,selected.items,selected.month);
+ const sharedTotal=eurTotal(sumCurrency(shares),rates);
+ const net=selected.amount>0&&shares.length>0&&selected.missing.length===0&&sharedTotal.missing.length===0
+  ?selected.amount-sharedTotal.amount
+  :null;
  const tick=(n:number)=>new Intl.NumberFormat('pt-PT',{notation:'compact',maximumFractionDigits:1}).format(n/100)+' €';
 
  return <div className="annual-expense-chart">
@@ -43,6 +47,9 @@ export function AnnualExpenseChart({profile:p,rates,onChange,onOpenExpense,share
    <div><span>{selected.name} de {model.year}</span><small>{selected.count} {selected.count===1?'cobrança':'cobranças'}{selected.missing.length?' · Valor parcial':''}</small></div>
    <div className="annual-chart-amount">
     <strong className={selected.amount?'negative':''}>{money(selected.amount,'EUR','expense')}</strong>
+    {net!==null&&<strong className="annual-chart-net" title="Total do mês menos as partes compartilhadas">
+     <span className="sr-only">Sua parte: </span>{money(-net,'EUR')}
+    </strong>}
     <PaymentShares shares={shares}/>
    </div>
   </div>
