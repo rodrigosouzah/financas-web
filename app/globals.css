@@ -512,8 +512,7 @@
 .annual-chart-total strong{text-align:right}
 .annual-chart-total .annual-chart-amount{justify-items:end}
 .annual-chart-amount .payment-shares{max-height:54px;overflow:auto;align-items:flex-end}
-.annual-chart-amount .payment-shares strong,.annual-chart-amount .annual-chart-net{font-size:11px;line-height:1.35;font-weight:600}
-.annual-chart-amount .annual-chart-net{color:var(--blue)}
+.annual-chart-amount .payment-shares strong{font-size:11px;line-height:1.35;font-weight:600}
 .annual-bars-svg g[role=button]{cursor:pointer}
 
 .calendar-period{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -573,3 +572,10 @@
  }
  .profile-button,.guide-button,.assistant-button,.owner-admin-button{min-height:var(--button-height);border:1px solid transparent}
 }
+
+.payment-shares.with-net{flex-direction:row;align-items:baseline;gap:8px;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.payment-shares.with-net>span{display:inline-flex;flex:0 0 auto;overflow:visible}
+.payment-shares.with-net .payment-share-net{color:var(--blue)}
+.payment-shares.with-net.compact{gap:3px;align-self:stretch}
+.payment-shares.with-net.compact>span{font-size:clamp(6px,.63vw,9px);letter-spacing:-.012em}
+.calendar-month-shares .payment-shares.with-net{justify-content:flex-end}

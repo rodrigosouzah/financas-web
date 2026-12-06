@@ -1,5 +1,5 @@
 import {confirmedOccurrence} from './bill-control.ts';
-import {charges, dateParts, emptyValues, inputMoney, monthIndex, monthString, normalize, parseMoney, parseShare, registeredExpenseIds, sumCurrency, type Charge, type Currency, type Entry, type Mode, type Profile} from './finance.ts';
+import {charges, dateParts, emptyValues, eurTotal, inputMoney, monthIndex, monthString, normalize, parseMoney, parseShare, registeredExpenseIds, sumCurrency, type Charge, type Currency, type Entry, type Mode, type Profile, type Rates} from './finance.ts';
 
 export const SHARE_MODES = ['half','full','amount','percent'] as const;
 export type SplitMode = typeof SHARE_MODES[number];
@@ -208,6 +208,28 @@ export interface PaymentShare {
  currency:Currency;
  amount:number;
  receives:boolean;
+}
+
+export type SharedExpenseGross =
+ | {amount:number;currency:Currency}
+ | {totals:Record<Currency,number>}
+ | {euro:number;rates:Rates|null};
+
+export function netBeforePaymentShares(shares:PaymentShare[],gross?:SharedExpenseGross){
+ const result:Partial<Record<Currency,number>>={};
+ if(!gross||!shares.length)return result;
+ const totals=sumCurrency(shares);
+ if('euro' in gross){
+  const converted=eurTotal(totals,gross.rates);
+  if(gross.euro>0&&!converted.missing.length)result.EUR=gross.euro-converted.amount;
+ }else if('totals' in gross){
+  for(const currency of Object.keys(totals) as Currency[]){
+   if(gross.totals[currency]>0&&totals[currency]>0)result[currency]=gross.totals[currency]-totals[currency];
+  }
+ }else if(gross.amount>0&&totals[gross.currency]>0){
+  result[gross.currency]=gross.amount-totals[gross.currency];
+ }
+ return result;
 }
 
 export function paymentShares(profile:Profile,bills:SharedBill[],rows:Charge[],month=profile.month){

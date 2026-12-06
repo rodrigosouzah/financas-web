@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deletePerson,emptyValues,newProfile,removeExpenseEntries} from '../lib/finance.ts';
-import {buildSharedSchedule,inviteEmail,openSharedTransfers,protectedExpenseIds,projectSharedLine,type SharedBill} from '../lib/shared-expenses.ts';
+import {buildSharedSchedule,inviteEmail,netBeforePaymentShares,openSharedTransfers,protectedExpenseIds,projectSharedLine,type SharedBill} from '../lib/shared-expenses.ts';
 
 const fixture=()=>{
  const p=newProfile('Example');
@@ -109,4 +109,17 @@ test('BBVA debit cards and direct account payments use the light blue payment co
  assert.equal(color('debit',''),'63ADEE');
  assert.equal(color('','account'),'63ADEE');
  assert.equal(paymentSourceColor([], [debit], [], {cardId:'debit',accountId:''}),'63ADEE');
+});
+
+test('net amounts subtract displayed shares in the gross currency and require a positive gross',()=>{
+ const first={id:'a',name:'Example A',amount:99887,currency:'EUR' as const,receives:true};
+ const second={id:'b',name:'Example B',amount:5000,currency:'BRL' as const,receives:true};
+ assert.deepEqual(netBeforePaymentShares([first],{amount:242176,currency:'EUR'}),{EUR:142289});
+ assert.deepEqual(netBeforePaymentShares([first,second],{totals:{EUR:242176,BRL:15000,USD:0}}),{EUR:142289,BRL:10000});
+ assert.deepEqual(netBeforePaymentShares([second],{amount:242176,currency:'EUR'}),{});
+ assert.deepEqual(netBeforePaymentShares([first],{amount:0,currency:'EUR'}),{});
+ assert.deepEqual(netBeforePaymentShares([first,second],{euro:242176,rates:null}),{});
+ assert.deepEqual(netBeforePaymentShares([first,second],{euro:242176,rates:{
+  date:'2026-12-01',fetchedAt:'2026-12-01',perEuro:{EUR:1,BRL:5},source:'ECB',
+ }}),{EUR:141289});
 });
