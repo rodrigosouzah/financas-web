@@ -530,3 +530,24 @@
 .calendar-period{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .payment-calendar-toolbar{flex-wrap:wrap}
 .payment-calendar-total{margin-inline-start:auto}
+
+.payment-calendar-toolbar .calendar-filters{justify-content:flex-start;max-width:100%;margin-inline-end:auto}
+.payment-calendar-toolbar .calendar-filters select,.payment-calendar-toolbar .calendar-period select{
+ width:auto;max-width:100%;min-height:26px;padding:4px 5px;
+}
+.payment-calendar-toolbar .payment-calendar-total{white-space:nowrap;max-width:100%}
+.payment-calendar-toolbar .calendar-native-amounts{white-space:normal}
+
+.expense-filters{justify-content:flex-start;gap:8px}
+.expense-filters .section-tabs{flex-wrap:wrap}
+.expense-filters .search{flex:1 1 190px;min-width:170px;width:auto;max-width:275px;min-height:34px}
+.expense-filters .search input{width:100%;min-width:0}
+.expense-filters .section-tabs button{padding-inline:9px}
+.expense-filters .expense-actions{flex:0 1 auto;gap:6px;padding:0;margin-inline-start:auto;width:auto}
+.expense-actions>.button,.expense-actions summary.button{min-height:34px;padding:5px 8px;white-space:nowrap}
+@media (max-width:680px){
+ .expense-filters .search{flex:1 1 100%;max-width:100%}
+ .expense-filters .expense-actions{margin-inline-start:0}
+ .expense-actions>.button,.expense-actions summary.button{min-height:40px}
+ .payment-calendar-toolbar .calendar-filters select,.payment-calendar-toolbar .calendar-period select{min-height:30px}
+}
