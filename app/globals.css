@@ -497,10 +497,34 @@
 @media (max-width:680px) { .entry-table .row-share { width:36px; height:36px; } }
 
 .annual-chart-controls{flex-wrap:wrap}
-.annual-chart-controls .section-tabs{max-width:100%}
+.annual-chart-filters{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
+.annual-chart-filters button{border:0;border-radius:7px;background:#f2f2f4;color:var(--text);padding:5px 8px;font-size:.75rem;line-height:1.2}
+.annual-chart-filters button.selected{background:#e8f1fd;color:#0058b0}
+.annual-chart-filters button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.annual-expense-chart{container-type:inline-size}
+.annual-chart-body{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px;flex:1;min-height:0}
+.annual-chart-body .annual-bars-svg{display:block;height:100%;min-width:0}
+.annual-payments{display:flex;flex-direction:column;min-width:0;min-height:0;gap:4px;padding-inline-start:10px;border-inline-start:1px solid var(--line)}
+.annual-payments h3{margin:0;color:var(--secondary);font-size:11px}
+.annual-payments ul{list-style:none;padding:0;margin:0;overflow:auto;min-height:0;overscroll-behavior:contain}
+.annual-payments li+li{border-top:1px solid var(--line)}
+.annual-payment-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:6px;width:100%;padding:7px 2px;text-align:left;font-size:10px}
+.annual-payment-row:hover{background:var(--canvas)}
+.annual-payment-row time{color:var(--secondary);font-variant-numeric:tabular-nums}
+.annual-payment-row span{overflow-wrap:anywhere}
+.annual-payment-row strong{white-space:nowrap;font-variant-numeric:tabular-nums}
+@container(max-width:440px){
+ .annual-chart-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(88px,.9fr) minmax(76px,1fr);gap:6px}
+ .annual-chart-body .annual-bars-svg{min-height:0}
+ .annual-payments{border-inline-start:0;border-top:1px solid var(--line);padding:6px 0 0}
+ .annual-payment-row{padding-block:8px}
+}
 .annual-chart-total>div{display:grid;gap:3px}
 .annual-chart-total>div>span{font-size:12px}
 .annual-chart-total strong{text-align:right}
+.annual-chart-total .annual-chart-amount{justify-items:end}
+.annual-chart-amount .payment-shares{max-height:54px;overflow:auto;align-items:flex-end}
+.annual-chart-amount .payment-shares strong{font-size:11px}
 .annual-bars-svg g[role=button]{cursor:pointer}
 
 .calendar-period{display:flex;align-items:center;gap:6px;flex-wrap:wrap}

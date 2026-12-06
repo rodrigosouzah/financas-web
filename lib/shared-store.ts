@@ -181,6 +181,7 @@ export async function readShared(db:D1Database,user:SharedIdentity,{month,versio
  }
  const current=monthIndex(currentMonth())!;
  const selected=monthIndex(sharedMonth(month)??currentMonth())!;
+ const selectedYear=selected-selected%12;
  for(const [key,{row,profile,original,terms}] of activeSchedules){
   const bill=bills.get(row.id)!;
   if(bill.expenseMode!=='Fixa'||terms?.recurs===false)continue;
@@ -190,9 +191,9 @@ export async function readShared(db:D1Database,user:SharedIdentity,{month,versio
   const entry=profile.entries.find(entry=>entry.id===row.entry)!;
   const offset=anchor==null?0:(monthIndex(entry.values.date)??anchor)-anchor;
   const months=storedMonths.get(row.id)!;
-  // Include nearby transfer dates and the requested month, even beyond the normal forecast.
+  // Include the year displayed by the spending chart and nearby transfer dates.
   const dueMonths=new Set(Array.from({length:49},(_,index)=>current-36+index));
-  for(let delta=-1;delta<=1;delta++)dueMonths.add(selected+delta);
+  for(let delta=-1;delta<=12;delta++)dueMonths.add(selectedYear+delta);
   for(const dueMonth of dueMonths){
    const sourceIndex=dueMonth-offset;
    if(sourceIndex<first||dueMonth<start)continue;

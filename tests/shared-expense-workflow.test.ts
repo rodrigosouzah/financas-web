@@ -243,7 +243,10 @@ test('fixed shares continue for both people and preserve edits and receipts in p
   assert.equal(sharedPaymentsToSend(guest.bills,month,p.id).totals.EUR,12000);
   assert.equal(receivedExpenseRows(guest.bills,'Fixas','',[],month).length,2);
   assert.equal(owner.bills.find(item=>item.ownEntryId==='one-month')!.lines.length,1);
-  assert.equal((await readShared(db,b,{month:'2032-10'})).bills.find(item=>item.id===bill.id)!.lines.find(item=>item.month==='2032-10')!.share,6000);
+  const farYear=await readShared(db,a,{month:'2032-10'});
+  const farBill=farYear.bills.find(item=>item.id===bill.id)!;
+  assert.equal(farBill.lines.find(item=>item.month==='2032-10')!.share,6000);
+  assert.deepEqual(paymentShares(p,farYear.bills,charges(p,'2032-01').filter(row=>row.entry.id==='fixed'),'2032-01').map(item=>[item.amount,item.color]),[[6000,'#1847A8']]);
   assert.equal((sql.prepare('SELECT count(*) AS count FROM finance_shared_installments').get() as any).count,3);
   const change={id:bill.id,month,viewMonth:month,version:sharedPaymentVersion(bill,line)};
   await writeShared(db,a,{action:'editLine',...change,share:'54,00',date:'2027-02-07'});
