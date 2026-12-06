@@ -1,5 +1,5 @@
 import {initializeOwnerLinks} from './unify-owner.ts';
-import {buildSharedSchedule,connectionAppearance,inviteEmail,projectSharedLine,sharedPaymentVersion,type ConnectionPayer,type SharedData,type SharedNotice,type SharedBill,type SharedLine,type SharedTerms,type SplitMode} from './shared-expenses.ts';
+import {buildSharedSchedule,connectionAppearance,inviteEmail,parseSharedSplit,projectSharedLine,sharedPaymentVersion,type ConnectionPayer,type SharedData,type SharedNotice,type SharedBill,type SharedLine,type SharedTerms,type SplitMode} from './shared-expenses.ts';
 import {currentMonth,isoDate,monthIndex,monthString,parseMoney,registeredExpenseIds,removeExpenseEntries,validateWorkspace,type Profile,type Workspace} from './finance.ts';
 
 export interface SharedIdentity {userId:string;email:string;displayName:string}
@@ -150,7 +150,7 @@ export async function readShared(db:D1Database,user:SharedIdentity,{month,versio
   const line=row.paid_at
    ? {...(row.snapshot?JSON.parse(row.snapshot) as SharedLine:original),sourceMonth:row.month,paidAt:row.paid_at}
    : live&&profile
-    ? projectSharedLine(profile,row.entry,original,terms?.mode?terms:undefined)
+    ? projectSharedLine(profile,row.entry,original,terms)
     : live?null:original;
   if(line&&live&&!line.paidAt&&row.edited_share!==null&&row.edited_date){
    edits?.set(row.id+':'+row.month,{share:row.edited_share,transfer_date:row.edited_date});
@@ -166,8 +166,9 @@ export async function readShared(db:D1Database,user:SharedIdentity,{month,versio
    const look=appearance.get(row.connection);
    const entry=live?profile?.entries.find(entry=>entry.id===row.entry):undefined;
    const mode=entry?.values.mode;
+   const split=terms?.split??(terms?.mode?{mode:terms.mode,portion:terms.portion}:undefined);
    bill={id:row.id,connectionId:row.connection,title:entry?.values.description.slice(0,200)||row.title,
-    expenseType:entry?.values.type,expenseMode:mode==='Avulsa'||mode==='Fixa'||mode==='Parcelada'?mode:undefined,person:look?.alias||(other===row.inviter?row.inviter_name:row.invitee_name),color:look?.color||(!owns?row.other_color??undefined:undefined),currency:row.currency,owes,connectionPayer:payer,
+    expenseType:entry?.values.type,expenseMode:mode==='Avulsa'||mode==='Fixa'||mode==='Parcelada'?mode:undefined,person:look?.alias||(other===row.inviter?row.inviter_name:row.invitee_name),color:look?.color||(!owns?row.other_color??undefined:undefined),currency:row.currency,owes,connectionPayer:payer,split,
     state:row.state,ownEntryId:owns?row.entry:null,ownProfileId:owns?row.profile:null,createdAt:row.created_at,lines:[]};
    bills.set(row.id,bill);
   }
@@ -197,7 +198,7 @@ export async function readShared(db:D1Database,user:SharedIdentity,{month,versio
    if(sourceIndex<first||dueMonth<start)continue;
    const sourceMonth=monthString(sourceIndex);
    if(months.has(sourceMonth)||!sharedMonth(sourceMonth)||coveredDueMonths.get(key)?.has(monthString(dueMonth)))continue;
-   const line=projectSharedLine(profile,row.entry,original,terms?.mode?terms:undefined,sourceMonth);
+   const line=projectSharedLine(profile,row.entry,original,terms,sourceMonth);
    if(!line)continue;
    projected?.add(row.id+':'+sourceMonth);
    bill.lines.push(line);
@@ -415,22 +416,36 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
   if(!created.results.length)throw Error('A conexão precisa estar ativa. Atualize o perfil e confira se a despesa já foi compartilhada nesse período.');
   return;
  }
- if(action==='editPayer'){
-  const payer=connectionPayer(input.payer);
-  const previous=connectionPayer(input.previousPayer);
-  if(payer===previous)return;
+ if(action==='editSplit'||action==='editPayer'){
+  const changesSplit=action==='editSplit';
+  const split=changesSplit?parseSharedSplit(field(input,'mode',10),field(input,'portion',32)):null;
+  const previousMode=changesSplit?field(input,'previousMode',10):'';
+  const previousPortion=changesSplit?input.previousPortion:0;
+  if(!Number.isSafeInteger(previousPortion)||Number(previousPortion)<0)throw Error(conflict);
+  const payer=input.payer===undefined?null:connectionPayer(input.payer);
+  const previousPayer=payer?connectionPayer(input.previousPayer):null;
+  const changesPayer=payer!==null&&payer!==previousPayer;
+  if(!changesSplit&&!changesPayer)return;
+  const patch=JSON.stringify({...changesSplit&&{split},...changesPayer&&{payer}});
   const update=db.prepare(`INSERT INTO finance_shared_terms(bill,terms)
-   SELECT b.id,json_object('payer',?) FROM finance_shared_bills b JOIN finance_share_connections c ON c.id=b.connection
+   SELECT b.id,? FROM finance_shared_bills b JOIN finance_share_connections c ON c.id=b.connection
    LEFT JOIN finance_shared_terms t ON t.bill=b.id
-   WHERE b.id=? AND COALESCE(json_extract(t.terms,'$.payer'),'owner')=?
-    AND b.owner=? AND b.state='accepted' AND c.state='accepted'
+   WHERE b.id=? AND b.owner=? AND b.state='accepted' AND c.state='accepted'
     AND NOT EXISTS(SELECT 1 FROM finance_deleted_connections d WHERE d.connection=b.connection)
-    AND NOT EXISTS(SELECT 1 FROM finance_shared_installments i WHERE i.bill=b.id AND i.paid_at IS NOT NULL)
-   ON CONFLICT(bill) DO UPDATE SET terms=json_set(terms,'$.payer',?) RETURNING bill`).bind(payer,id,previous,actor,payer);
+    AND (?=0 OR (
+     COALESCE(json_extract(t.terms,'$.split.mode'),json_extract(t.terms,'$.mode'),'')=?
+     AND COALESCE(json_extract(t.terms,'$.split.portion'),json_extract(t.terms,'$.portion'),0)=?
+    ))
+    AND (? IS NULL OR COALESCE(json_extract(t.terms,'$.payer'),'owner')=?)
+    AND (?=0 OR NOT EXISTS(SELECT 1 FROM finance_shared_installments i WHERE i.bill=b.id AND i.paid_at IS NOT NULL))
+   ON CONFLICT(bill) DO UPDATE SET terms=json_patch(terms,excluded.terms) RETURNING bill`)
+   .bind(patch,id,actor,Number(changesSplit),previousMode,previousPortion,previousPayer,previousPayer,Number(changesPayer));
   const notify=db.prepare(`INSERT INTO finance_shared_notices(recipient,kind,title)
    SELECT debtor,'edited',title FROM finance_shared_bills WHERE id=? AND changes()=1`).bind(id);
   const [result]=await db.batch([update,notify]);
-  if(!result.results.length)throw Error('Só é possível trocar quem paga em um compartilhamento ativo, antes de registrar qualquer pagamento.');
+  if(!result.results.length)throw Error(changesPayer
+   ?'Só quem compartilhou pode trocar quem paga, antes de registrar qualquer pagamento. Confira os dados atuais.'
+   :'Somente quem compartilhou pode alterar a divisão de uma despesa ativa. Confira os dados atuais.');
   return;
  }
  if(action==='acceptBill'||action==='declineBill'||action==='cancelBill'){
@@ -452,6 +467,7 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
   const bill=current.bills.find(item=>item.id===id&&(!paying||item.owes)&&item.state==='accepted');
   const line=bill?.lines.find(item=>(item.sourceMonth??item.month)===month);
   if(!bill||!line)throw Error(conflict);
+  if(!paying&&bill.ownEntryId===null)throw Error('Somente quem compartilhou pode editar esta parte.');
   if(line.paidAt){if(paying)return;throw Error('Esta parcela já foi marcada como paga.');}
   if(input.version!==sharedPaymentVersion(bill,line))throw Error('O valor, o vencimento ou o responsável pelo pagamento mudou. Confira a despesa novamente.');
   const owner=await db.prepare('SELECT owner FROM finance_shared_bills WHERE id=? AND (owner=? OR debtor=?)')
@@ -461,8 +477,10 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
   const previous=edits.get(id+':'+month);
   const editGuard=`AND ((? IS NULL AND NOT EXISTS(SELECT 1 FROM finance_shared_edits WHERE bill=? AND month=?))
    OR EXISTS(SELECT 1 FROM finance_shared_edits WHERE bill=? AND month=? AND share=? AND transfer_date=?))
-   AND COALESCE((SELECT json_extract(terms,'$.payer') FROM finance_shared_terms WHERE bill=?),'owner')=?`;
-  const editBindings=[previous?.share??null,id,month,id,month,previous?.share??null,previous?.transfer_date??null,id,bill.connectionPayer??'owner'];
+   AND COALESCE((SELECT json_extract(terms,'$.payer') FROM finance_shared_terms WHERE bill=?),'owner')=?
+   AND COALESCE((SELECT COALESCE(json_extract(terms,'$.split.mode'),json_extract(terms,'$.mode')) FROM finance_shared_terms WHERE bill=?),'')=?
+   AND COALESCE((SELECT COALESCE(json_extract(terms,'$.split.portion'),json_extract(terms,'$.portion')) FROM finance_shared_terms WHERE bill=?),0)=?`;
+  const editBindings=[previous?.share??null,id,month,id,month,previous?.share??null,previous?.transfer_date??null,id,bill.connectionPayer??'owner',id,bill.split?.mode??'',id,bill.split?.portion??0];
   const materialize=projected.has(id+':'+month)?[db.prepare(`INSERT INTO finance_shared_installments
    (bill,month,bill_day,transfer_date,total,share)
    SELECT b.id,?,?,?,?,? FROM finance_shared_bills b
@@ -479,12 +497,12 @@ export async function writeShared(db:D1Database,user:SharedIdentity,input:Record
    if(share===line.share&&date===line.transferDate)return;
    const update=db.prepare(`INSERT INTO finance_shared_edits (bill,month,share,transfer_date)
     SELECT i.bill,i.month,?,? FROM finance_shared_installments i JOIN finance_shared_bills b ON b.id=i.bill
-    WHERE i.bill=? AND i.month=? AND i.paid_at IS NULL AND b.state='accepted' AND (b.owner=? OR b.debtor=?)
+    WHERE i.bill=? AND i.month=? AND i.paid_at IS NULL AND b.state='accepted' AND b.owner=?
      AND EXISTS(SELECT 1 FROM finance_share_connections c WHERE c.id=b.connection AND c.state='accepted')
      AND NOT EXISTS(SELECT 1 FROM finance_deleted_connections d WHERE d.connection=b.connection)
      AND EXISTS(SELECT 1 FROM finance_workspaces WHERE user_id=? AND revision=?) ${editGuard}
     ON CONFLICT(bill,month) DO UPDATE SET share=excluded.share,transfer_date=excluded.transfer_date RETURNING bill`)
-    .bind(share,date,id,month,actor,actor,owner.owner,revision,...editBindings);
+    .bind(share,date,id,month,actor,owner.owner,revision,...editBindings);
    const notify=db.prepare(`INSERT INTO finance_shared_notices(recipient,kind,title)
     SELECT CASE WHEN owner=? THEN debtor ELSE owner END,'edited',? FROM finance_shared_bills
     WHERE id=? AND changes()=1`).bind(actor,bill.title,id);

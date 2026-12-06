@@ -37,6 +37,7 @@ export interface SharedBill {
  currency:Currency;
  owes:boolean;
  connectionPayer?:'owner'|'other';
+ split?:SharedSplit;
  state:SharedState;
  ownEntryId:string|null;
  ownProfileId:string|null;
@@ -116,7 +117,15 @@ export function receivedExpenseDate(bill:SharedBill,line:SharedLine){
 }
 
 export type ConnectionPayer = 'owner'|'other';
-export interface SharedTerms {mode:SplitMode;portion:number;leadDays:number;startMonth:number|null;payer?:ConnectionPayer;recurs?:boolean}
+export interface SharedSplit {mode:SplitMode;portion:number}
+export interface SharedTerms extends SharedSplit {leadDays:number;startMonth:number|null;payer?:ConnectionPayer;recurs?:boolean;split?:SharedSplit}
+
+export function parseSharedSplit(mode:string,portion:string):SharedSplit{
+ if(!SHARE_MODES.includes(mode as SplitMode))throw Error('Escolha como dividir a despesa.');
+ const value=mode==='percent'||mode==='amount'?parseMoney(portion):null;
+ if(mode==='percent'&&(value===null||value<1||value>10000)||mode==='amount'&&(value===null||value<1))throw Error('Informe um valor ou percentual válido.');
+ return {mode:mode as SplitMode,portion:value??0};
+}
 
 function transferDate(month:string,billDay:number,leadDays:number){
  const date=dateParts(month+'-'+String(billDay).padStart(2,'0'))!;
@@ -137,7 +146,8 @@ export function projectSharedLine(p:Profile,entryId:string,line:ShareLine,terms?
  if(!charge)return null;
  const originalDate=transferDate(line.month,line.billDay,0);
  const lead=terms?.leadDays??Math.round((Date.parse(originalDate)-Date.parse(line.transferDate))/86400000);
- const share=Math.min(charge.amount,terms?splitShare(charge.amount,terms.mode,terms.portion):Math.round(charge.amount*line.share/line.total));
+ const split=terms?.split??(terms?.mode?terms:undefined);
+ const share=Math.min(charge.amount,split?splitShare(charge.amount,split.mode,split.portion):Math.round(charge.amount*line.share/line.total));
  if(share<1)return null;
  return {sourceMonth,month:due,billDay:charge.day,transferDate:transferDate(due,charge.day,lead),
   total:charge.amount,share,currency:charge.currency,paidAt:null};
@@ -170,9 +180,7 @@ export function buildSharedSchedule(p:Profile,entryId:string,first:string,last:s
  const start=monthIndex(first),end=monthIndex(last);
  if(!/^\d{4}-\d{2}$/.test(first)||!/^\d{4}-\d{2}$/.test(last)||start===null||end===null||end<start||end-start>=36||
     !Number.isInteger(leadDays)||leadDays<0||leadDays>30)throw Error('Confira o período (até 36 meses) e a antecedência (0 a 30 dias).');
- if(!SHARE_MODES.includes(mode))throw Error('Escolha como dividir a despesa.');
- const value=mode==='percent'||mode==='amount'?parseMoney(portion):null;
- if(mode==='percent'&&(value===null||value<1||value>10000)||mode==='amount'&&(value===null||value<1))throw Error('Informe um valor ou percentual válido.');
+ const split=parseSharedSplit(mode,portion);
  const entry=p.entries.find(row=>row.id===entryId&&row.kind==='expense'&&row.posted&&!row.ignored);
  if(!entry)throw Error('Escolha uma despesa salva neste perfil.');
  if((parseShare(entry.values.share)??0)>0)throw Error('Esta despesa já tem um reembolso local. Para compartilhá-la sem duplicar valores, remova primeiro o reembolso local.');
@@ -181,12 +189,12 @@ export function buildSharedSchedule(p:Profile,entryId:string,first:string,last:s
   const month=monthString(index);
   const charge=charges({...p,entries:[entry]},month).find(row=>row.entry.id===entryId);
   if(!charge)throw Error('A despesa não vence em '+month+'. Escolha apenas os meses com cobrança.');
-  const share=splitShare(charge.amount,mode,value??0);
+  const share=splitShare(charge.amount,split.mode,split.portion);
   if(share<1||share>charge.amount)throw Error('A parte compartilhada em '+month+' deve ficar entre '+inputMoney(1)+' e '+inputMoney(charge.amount)+'.');
   lines.push({month,billDay:charge.day,transferDate:transferDate(month,charge.day,leadDays),total:charge.amount,share});
  }
  return {title:entry.values.description.slice(0,200),currency:entry.values.currency as Currency,lines,
-  terms:{mode,portion:value??0,leadDays,startMonth:monthIndex(entry.values.date)}};
+  terms:{...split,leadDays,startMonth:monthIndex(entry.values.date)}};
 }
 
 export function expenseColorTint(color?:string){

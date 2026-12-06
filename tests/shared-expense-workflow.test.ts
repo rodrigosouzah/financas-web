@@ -137,8 +137,10 @@ test('approved connection receives expenses, edits and row deletion without an a
 
   const bill=current.bills[0], line=bill.lines[0];
   const change={id:bill.id,month:'2026-12',version:sharedLineVersion(line,line.currency??bill.currency)};
-  await writeShared(db,b,{action:'editLine',...change,share:'8,00',date:line.transferDate});
-  assert.equal((await readShared(db,a)).notices?.[0].kind,'edited');
+  const edit={action:'editLine',...change,share:'8,00',date:line.transferDate};
+  await assert.rejects(()=>writeShared(db,b,edit),/quem compartilhou/);
+  await writeShared(db,a,edit);
+  assert.equal((await readShared(db,b)).notices?.[0].kind,'edited');
   const revised=(await readShared(db,b)).bills[0].lines[0];
   await writeShared(db,b,{action:'markPaid',...change,version:sharedLineVersion(revised,revised.currency??bill.currency)});
   const afterReceipt=reimbursementsToReceive(p,(await readShared(db,a)).bills,charges(p));
@@ -244,7 +246,7 @@ test('fixed shares continue for both people and preserve edits and receipts in p
   assert.equal((await readShared(db,b,{month:'2032-10'})).bills.find(item=>item.id===bill.id)!.lines.find(item=>item.month==='2032-10')!.share,6000);
   assert.equal((sql.prepare('SELECT count(*) AS count FROM finance_shared_installments').get() as any).count,3);
   const change={id:bill.id,month,viewMonth:month,version:sharedPaymentVersion(bill,line)};
-  await writeShared(db,b,{action:'editLine',...change,share:'54,00',date:'2027-02-07'});
+  await writeShared(db,a,{action:'editLine',...change,share:'54,00',date:'2027-02-07'});
   const edited=(await readShared(db,b,{month})).bills.find(item=>item.id===bill.id)!;
   const revised=edited.lines.find(item=>item.month===month)!;
   assert.deepEqual([revised.share,revised.transferDate],[5400,'2027-02-07']);
@@ -255,6 +257,19 @@ test('fixed shares continue for both people and preserve edits and receipts in p
   assert.equal(after.lines.filter(item=>item.month===month).length,1);
   assert.equal(after.lines.find(item=>item.month===month)!.share,5400);
   assert.ok(after.lines.find(item=>item.month===month)!.paidAt);
+  const divide={action:'editSplit',id:bill.id,mode:'percent',portion:'25',previousMode:'half',previousPortion:0};
+  await assert.rejects(()=>writeShared(db,b,divide),/quem compartilhou/);
+  await assert.rejects(()=>writeShared(db,a,{...divide,portion:'100,01'}),/percentual/);
+  await writeShared(db,a,divide);
+  await assert.rejects(()=>writeShared(db,a,divide));
+  const ownerRevised=(await readShared(db,a,{month:'2027-03'})).bills.find(item=>item.id===bill.id)!;
+  const guestRevised=(await readShared(db,b,{month:'2027-03'})).bills.find(item=>item.id===bill.id)!;
+  assert.deepEqual(ownerRevised.split,{mode:'percent',portion:2500});
+  assert.deepEqual(guestRevised.split,ownerRevised.split);
+  assert.equal(guestRevised.lines.find(item=>item.month==='2027-03')!.share,3000);
+  assert.equal(guestRevised.lines.find(item=>item.month===month)!.share,5400);
+  assert.ok(guestRevised.lines.find(item=>item.month===month)!.paidAt);
+  assert.equal((await readShared(db,b)).notices?.[0].kind,'edited');
   p.entries[0].values.finalDate='2027-02-28';
   await saveSharedWorkspace(db,a.userId,1,state,'2027-02-25');
   const ended=(await readShared(db,a,{month:'2027-03'})).bills.find(item=>item.id===bill.id)!;

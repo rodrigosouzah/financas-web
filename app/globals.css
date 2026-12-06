@@ -490,3 +490,12 @@
  .crypto-summaries{grid-template-columns:1fr}
  .crypto-portfolio .page-heading{flex-wrap:wrap;row-gap:8px}
 }
+
+.entry-table .row-share {
+ display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto;
+ width:28px; height:28px; color:var(--secondary); border-radius:6px;
+}
+.entry-table .row-share.linked,.entry-table .row-share:hover,.entry-table .row-share:focus-visible { color:var(--blue); }
+.entry-table .row-share:hover,.entry-table .row-share:focus-visible { background:var(--canvas); }
+.entry-table .received-expense-description .row-share { vertical-align:middle; }
+@media (max-width:680px) { .entry-table .row-share { width:36px; height:36px; } }
