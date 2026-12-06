@@ -1,13 +1,13 @@
 'use client';
 import React,{useState} from 'react';
 import {CURRENCIES,MONTHS,money,type Charge,type Currency,type Rates} from '../lib/finance';
-import {paymentCalendar,type CalendarMode} from '../lib/payment-calendar';
+import {calendarPayments,paymentCalendar,type CalendarMode} from '../lib/payment-calendar';
 import {paymentShares,type SharedBill} from '../lib/shared-expenses';
 import type {Profile} from '../lib/finance';
 import {PaymentShares} from './payment-shares';
 const YEARS=Array.from({length:301},(_,i)=>1900+i);
 const WEEKDAYS=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
-const MODES:{value:CalendarMode;label:string}[]=[{value:'Todas',label:'Todas'},{value:'Avulsa',label:'Avulsas'},{value:'Fixa',label:'Fixas'},{value:'Parcelada',label:'Parceladas'}];
+const MODES:{value:CalendarMode;label:string}[]=[{value:'Todas',label:'Todas'},{value:'Avulsa',label:'Avulsas'},{value:'Fixa',label:'Fixas'},{value:'Parcelada',label:'Parceladas'},{value:'Cartões',label:'Cartões'},{value:'Contas',label:'Contas'}];
 function NativeAmounts({totals}:{totals:Record<Currency,number>}){return <span className="calendar-native-amounts">{CURRENCIES.filter(c=>totals[c]!==0).map(c=><span key={c}>{money(totals[c],c,'expense')}</span>)}</span>;}
 export function PaymentPeriodSelect({month,onChange,disabled=false,inCalendar=false}:{
  month:string;onChange:(month:string)=>void;disabled?:boolean;inCalendar?:boolean;
@@ -25,10 +25,10 @@ export function PaymentPeriodSelect({month,onChange,disabled=false,inCalendar=fa
   </select>
  </>;
 }
-export function PaymentCalendar({profile,sharedBills,charges,month,rates,onDay,onPeriodChange,openOnly,onOpenOnly}:{profile:Profile;sharedBills:SharedBill[];charges:Charge[];month:string;rates:Rates|null;onDay:(day:number,mode:CalendarMode)=>void;onPeriodChange:(month:string)=>void;openOnly:boolean;onOpenOnly:(value:boolean)=>void}){
+export function PaymentCalendar({profile,sharedBills,charges,month,rates,onDay,onPeriodChange}:{profile:Profile;sharedBills:SharedBill[];charges:Charge[];month:string;rates:Rates|null;onDay:(day:number,mode:CalendarMode)=>void;onPeriodChange:(month:string)=>void}){
  const [mode,setMode]=useState<CalendarMode>('Todas');
  const noEntries='Sem pagamentos';
- const calendar=paymentCalendar(charges,month,mode,rates);
+ const calendar=paymentCalendar(calendarPayments(profile,charges,mode,month),month,'Todas',rates);
  const sharesByDay=new Map(calendar.days.map(day=>[day.day,paymentShares(profile,sharedBills,day.charges,month)]));
  const dayHeight=Math.max(38,...calendar.days.map(day=>{
   const shareLines=sharesByDay.get(day.day)?.length??0;
@@ -36,7 +36,7 @@ export function PaymentCalendar({profile,sharedBills,charges,month,rates,onDay,o
   return 32+shareLines*12+Math.max(0,amountLines-1)*10;
  }));
  const totalShares=paymentShares(profile,sharedBills,calendar.days.flatMap(day=>day.charges),month);
- return <div className="payment-calendar"><div className="payment-calendar-toolbar"><div className="calendar-period" role="group" aria-label="Período do calendário"><PaymentPeriodSelect month={month} onChange={onPeriodChange} inCalendar/></div><div className="calendar-filters"><select aria-label="Status do pagamento" value={openOnly?'open':'all'} onChange={event=>onOpenOnly(event.target.value==='open')}><option value="open">Em aberto</option><option value="all">Todos</option></select><label className="payment-calendar-mode"><span className="sr-only">Modalidade do calendário</span><select aria-label="Modalidade do calendário" value={mode} onChange={e=>setMode(e.target.value as CalendarMode)}>{MODES.map(m=><option key={m.value} value={m.value}>{m.label}</option>)}</select></label></div><div className="payment-calendar-summary">
+ return <div className="payment-calendar"><div className="payment-calendar-toolbar"><div className="calendar-period" role="group" aria-label="Período do calendário"><PaymentPeriodSelect month={month} onChange={onPeriodChange} inCalendar/></div><div className="calendar-filters"><label className="payment-calendar-mode"><span className="sr-only">Modalidade do calendário</span><select aria-label="Modalidade do calendário" value={mode} onChange={e=>setMode(e.target.value as CalendarMode)}>{MODES.map(m=><option key={m.value} value={m.value}>{m.label}</option>)}</select></label></div><div className="payment-calendar-summary">
   <div className="payment-calendar-total"><span className="sr-only">Total do mês</span>{calendar.euro!==null?<strong className="negative">{money(calendar.euro,'EUR','expense')}</strong>:<NativeAmounts totals={calendar.totals}/>}</div>
   {totalShares.length>0&&<div className="calendar-month-shares"><PaymentShares shares={totalShares} gross={calendar.euro===null?{totals:calendar.totals}:{euro:calendar.euro,rates}}/></div>}
  </div></div><div className="payment-month-grid" style={{gridTemplateRows:`16px repeat(${calendar.rows}, minmax(${dayHeight}px, 1fr))`}} aria-label={'Calendário de pagamentos · '+calendar.label}>{WEEKDAYS.map(d=><span className="payment-weekday" key={d}>{d}</span>)}{calendar.cells.map((day,index)=>day?<button type="button" key={day.day} disabled={!day.charges.length} className={'payment-date '+(day.charges.length?'has-payments':'')} title={day.charges.length?`${day.day} · ${day.charges.length} lançamento(s): ${CURRENCIES.filter(c=>day.totals[c]!==0).map(c=>money(day.totals[c],c,'expense')).join(' / ')}`:noEntries} aria-label={`Dia ${day.day}${day.charges.length?': '+CURRENCIES.filter(c=>day.totals[c]!==0).map(c=>money(day.totals[c],c,'expense')).join(', '):': '+noEntries.toLowerCase()}`} onClick={()=>onDay(day.day,mode)}><span className="payment-date-number">{day.day}</span>{day.charges.length?(day.euro!==null?<span className="payment-date-value negative">{money(day.euro,'EUR','expense')}</span>:<NativeAmounts totals={day.totals}/>):<span className="payment-date-value" aria-hidden="true">&nbsp;</span>}<PaymentShares compact shares={sharesByDay.get(day.day)??[]}/></button>:<span className="payment-date-spacer" aria-hidden="true" key={'empty-'+index}/>)}</div></div>;

@@ -1,11 +1,23 @@
-import {CURRENCIES,MONTHS,convert,monthIndex,sumCurrency,type Charge,type Currency,type Mode,type Rates} from './finance.ts';
-export type CalendarMode='Todas'|Mode;
+import {CURRENCIES,MONTHS,convert,monthIndex,sumCurrency,type Charge,type Currency,type Mode,type Profile,type Rates} from './finance.ts';
+import {confirmedOccurrence} from './bill-control.ts';
+import {isDirectAccountExpense} from './direct-bills.ts';
+type ExpenseMode='Todas'|Mode;
+export type CalendarMode=ExpenseMode|'Cartões'|'Contas';
 export type CalendarDirection='expense'|'income';
-export function calendarMatches(charge:Charge, mode:CalendarMode, direction:CalendarDirection='expense'){
+export function calendarMatches(charge:Charge, mode:ExpenseMode, direction:CalendarDirection='expense'){
  return charge.entry.kind===direction&&(mode==='Todas'||charge.entry.values.mode===mode);
 }
+export function calendarPayments(profile:Profile,rows:Charge[],mode:CalendarMode,month=profile.month){
+ return rows.filter(row=>{
+  if(row.entry.kind!=='expense'||confirmedOccurrence(profile,row,'paidAt',month))return false;
+  if(mode==='Cartões')return profile.cards.some(card=>card.kind==='Crédito'&&card.id===row.entry.values.cardId);
+  if(mode==='Contas')return isDirectAccountExpense(profile,row.entry);
+  return calendarMatches(row,mode);
+ });
+}
+
 export interface CalendarDay{day:number;charges:Charge[];totals:Record<Currency,number>;euro:number|null}
-export function paymentCalendar(charges:Charge[],month:string,mode:CalendarMode='Todas',rates:Rates|null=null,direction:CalendarDirection='expense'){
+export function paymentCalendar(charges:Charge[],month:string,mode:ExpenseMode='Todas',rates:Rates|null=null,direction:CalendarDirection='expense'){
  const index=monthIndex(month);if(index===null||!/^\d{4}-\d{2}$/.test(month))throw new Error('Mês inválido.');
  const year=Math.floor(index/12),m=index%12,first=new Date(Date.UTC(year,m,1)),length=new Date(Date.UTC(year,m+1,0)).getUTCDate();
  const offset=(first.getUTCDay()+6)%7,rows=Math.ceil((offset+length)/7);
