@@ -27,7 +27,7 @@ import {createType,deleteType,typeChoices,expenseRows} from '../lib/expense-type
 import {SpendingTypeChart,AnnualExpenseChart} from './spending-charts';
 import {dashboardWidgets,WIDGET_CATALOG_VERSION} from '../lib/widgets';
 import {calendarMatches,type CalendarDirection,type CalendarMode} from '../lib/payment-calendar';
-import {changeOccurrence,confirmedOccurrence,overdueBills,pruneOccurrenceHistory,upcomingBills} from '../lib/bill-control';
+import {changeOccurrence,confirmedOccurrence,overdueBills,pruneOccurrenceHistory} from '../lib/bill-control';
 import {COLS,HEADERS,CURRENCIES,TYPES,MONTHS,VERSION,DEFAULT_WIDGETS,type Currency,type Column,type Profile,type Entry,type BankCard,type BankAccount,type Goal,type Workspace,type Rates,type Values,type ExpenseView,type ChartPreferences,newProfile,uid,today,currentMonth,isoDate,emptyValues,dateParts,monthIndex,monthString,displayDate,deletePerson,expensesLinkedToPerson,removeExpenseEntries,parseMoney,inputMoney,money,normalize,validateEntry,charges,installmentCount,installmentPlan,installmentOverview,installmentDetails,editInstallment,expenseTableAmounts,cardSummary,goalProgress,sumCurrency,eurTotal,convert,beneficiary,parseShare,financiallyValid,editValue,typeColor,rowBackground,renameType,validateWorkspace,pendingSummary,postPending} from '../lib/finance';
 import {importDebit,readWorkbook,parseDelimited,detectMapping,mapImport,exportExcel,type WorkbookTable,type Mapping,type TableCell} from '../lib/excel';
 import {readLocal,writeLocal,download,createPassword,verifyPassword} from '../lib/browser-storage';
@@ -436,27 +436,13 @@ function WidgetContent({id,sharedBills,onOpenShared,asOf,profile:p,rates,ratesBu
   </div>;
  }
  if(id==='brazil'){const bills=openExpenses.filter(x=>x.currency==='BRL'),brl=bills.reduce((s,x)=>s+x.amount,0),eur=convert(brl,'BRL','EUR',rates);return <div className="widget-split"><div className="widget-total">{eur!==null?<><Money large amount={eur} role="expense"/><small>Estimativa para cobrir {money(brl,'BRL')}<br/>BCE {rates?.date?displayDate(rates.date):""} · sem taxas</small></>:<><Money large amount={brl} currency="BRL" role="expense"/><small>Aguardando cotação em euros</small></>}</div><Statement items={bills.map(c=>({id:c.entry.id,name:c.entry.values.description,detail:'Dia '+c.day,amount:c.amount,currency:c.currency,shares:paymentShares(p,sharedBills,[c])}))}/></div>;}
- if(id==='calendar')return <><PaymentCalendar profile={p} sharedBills={sharedBills} charges={calendarOpen?items.filter(c=>c.entry.kind==='income'||!confirmedOccurrence(p,c,'paidAt')):items} month={p.month} rates={rates} openOnly={calendarOpen} onOpenOnly={onCalendarOpen} onPeriodChange={onPeriodChange} onDay={(day,mode,direction)=>onInvoice(null,day,mode,direction,calendarOpen&&direction==='expense')}/><UpcomingPayments profile={p} asOf={asOf} sharedBills={sharedBills} onOpenBill={onOpenBill}/></>;
+ if(id==='calendar')return <PaymentCalendar profile={p} sharedBills={sharedBills} charges={calendarOpen?items.filter(c=>c.entry.kind==='income'||!confirmedOccurrence(p,c,'paidAt')):items} month={p.month} rates={rates} openOnly={calendarOpen} onOpenOnly={onCalendarOpen} onPeriodChange={onPeriodChange} onDay={(day,mode,direction)=>onInvoice(null,day,mode,direction,calendarOpen&&direction==='expense')}/>;
  if(id==='savings')return <div className="savings-widget"><div className="savings-widget-total"><span className="emoji-large">🐷</span><div><small>Guardado até hoje</small><MultiMoney totals={sumCurrency(p.savings.filter(s=>isoDate(s.date)<=today()).map(s=>({amount:s.amount,currency:s.currency})))}/></div></div><div className="goal-mini-list">{p.goals.length?p.goals.map(g=>{const s=goalProgress(p,g,currentMonth(),today());return <div key={g.id}><div><strong>{g.name}</strong><small>{Math.round(s.progress*100)}%</small></div><Progress value={s.progress}/><small>{money(s.saved,g.currency)} de {money(g.target,g.currency)}</small></div>;}):<p className="muted small">Defina um objetivo para acompanhar sua próxima conquista.</p>}</div><button className="text-button" onClick={()=>onPage('savings')}>Ver objetivos<ArrowRight size={14}/></button></div>;
  if(id==='types')return <SpendingTypeChart profile={p} rates={rates} onChange={onChartChange}/>;
  if(id==='annualExpenses')return <AnnualExpenseChart profile={p} rates={rates} sharedBills={sharedBills} onChange={onChartChange} onOpenExpense={(month,id)=>onOpenBill(month,undefined,id)}/>;
  if(id==='exchange')return <ExchangeWidget rates={rates} busy={ratesBusy} error={rateError} refresh={onRefresh}/>;
  return null;
 }
-function UpcomingPayments({profile,asOf,sharedBills,onOpenBill}:Pick<WidgetProps,'profile'|'asOf'|'sharedBills'|'onOpenBill'>){
- const groups=upcomingBills(profile,asOf);
- return <section className="calendar-upcoming bill-agenda" aria-label="Próximos vencimentos">
-  <h3>Próximos vencimentos</h3>
-  {groups.length?<ul tabIndex={0} aria-label="Lista de vencimentos">{groups.map(group=><li key={group.key}>
-   <button type="button" className="bill-agenda-row" onClick={()=>onOpenBill(group.date.slice(0,7),group.cardId,group.entryId)}>
-    <time dateTime={group.date}>{displayDate(group.date).slice(0,5)}</time>
-    <span>{group.name}{(group.cardId||group.date<asOf)&&<small>{group.cardId&&'Fatura · '}{group.date<asOf?'Vencimento passado':'Em aberto'}</small>}</span>
-    <div><MultiMoney totals={group.openTotals} role="expense"/><PaymentShares shares={paymentShares(profile,sharedBills,group.rows.filter(row=>!confirmedOccurrence(profile,row,'paidAt',group.date.slice(0,7))),group.date.slice(0,7))}/></div><ArrowRight size={14}/>
-   </button>
-  </li>)}</ul>:<p className="muted small">Nenhum vencimento previsto neste período.</p>}
- </section>;
-}
-
 function OverduePayments({profile,asOf,sharedBills,onOpenBill,onOpenShared}:Pick<WidgetProps,'profile'|'asOf'|'sharedBills'|'onOpenBill'|'onOpenShared'>){
  const groups=useMemo(()=>overdueBills(profile,asOf),[profile,asOf]);
  const transfers=overdueSharedPayments(sharedBills,asOf,profile.id);
